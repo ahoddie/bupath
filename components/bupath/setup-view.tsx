@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Sprout, Trash2, TriangleAlert, Upload } from "lucide-react";
-import { api, errorText, type CapacityResult, type InputIssue, type ProgramSummary, type TranscriptResponse } from "../../lib/bupath/api";
+import { api, errorText, type CapacityResult, type InputIssue, type LateOption, type LatePlan, type ProgramSummary, type StudentInput, type TranscriptResponse } from "../../lib/bupath/api";
 import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
@@ -510,21 +510,43 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
   const [buildError, setBuildError] = useState<string | null>(null);
   const name = (id: string) => progs.data?.programs.find((p) => p.id === id);
 
-  async function build() {
+  // a plan past its target waits for the student to choose how to finish
+  const [lateFor, setLate] = useState<{ key: string; r: Awaited<ReturnType<typeof api.plan>>; student: StudentInput } | null>(null);
+  const late = lateFor?.key === key ? lateFor : null;
+  const keep = (r: Awaited<ReturnType<typeof api.plan>>, st: StudentInput) => {
+    rememberCourses(r.courses ?? []);
+    commitPlan(fromEngine(r, st));
+    onBuilt();
+  };
+  async function build(st: StudentInput = student, acceptLate = false) {
     setBuilding(true); setBuildError(null);
     try {
-      const r = await api.plan({ student });
-      rememberCourses(r.courses ?? []);
-      commitPlan(fromEngine(r, student));
-      onBuilt();
+      const r = await api.plan({ student: st });
+      if (r.late && !acceptLate) {
+        setLate({ key: JSON.stringify(st), r, student: st });
+        setBuilding(false);
+        return;
+      }
+      keep(r, st);
     } catch (e) {
       setBuildError(errorText(e));
       setBuilding(false);
     }
   }
+  const choose = (o: LateOption) => {
+    const next: Setup = {
+      ...setup,
+      ...(o.patch.summer !== undefined ? { summer: o.patch.summer } : {}),
+      ...(o.patch.load !== undefined ? { load: o.patch.load } : {}),
+      ...(o.patch.leaves ? { gap: { on: false, terms: [] } } : {}),
+    };
+    setSetup(next);
+    void build(toStudent(next), true);
+  };
   const cap = checks.data?.capacity;
   const over = cap?.status === "over_capacity";
-  const onBuild = () => (over && !confirm ? setConfirm(true) : build());
+  const onBuild = () => (late ? keep(late.r, late.student) : over && !confirm ? setConfirm(true) : build(student, confirm && over));
+  const lateTerms = late?.r.late?.extraTerms ?? 0;
 
   const counted = setup.history.filter((e) => e.code && e.status !== "failed" && e.status !== "withdrawn");
   const credits = counted.reduce((a, e) => a + e.credits, 0);
@@ -541,6 +563,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
       ...[...new Set((setup.dualDegree ?? []).map((id) => name(id)?.school).filter((x): x is string => !!x))].map((sc) => `dual degree in ${schoolName(sc)}`)].join(", plus a "), 1],
     ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
     ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{termLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
+    ...(setup.gap?.on && setup.gap.terms.length ? [[setup.gap.terms.length === 1 ? "Gap semester" : "Gap semesters", [...setup.gap.terms].sort().map(termLabel).join(", "), 1] as [string, React.ReactNode, number]] : []),
     ...(setup.summer ? [["Summer classes", "Summers open for courses", 1] as [string, React.ReactNode, number]] : []),
     ["Courses so far", setup.history.length ? `${counted.length} courses · ${credits} credits` : "None", 0],
   ];
@@ -561,11 +584,12 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
       {cap && !checks.loading && <Capacity cap={cap} />}
       {issues.length > 0 && !checks.loading && <InputIssues issues={issues} />}
 
-      {confirm && cap && over && <OverCapacity cap={cap} setup={setup} onCancel={() => setConfirm(false)} />}
-      {buildError && <ErrorNote onRetry={build}>{buildError}</ErrorNote>}
+      {confirm && cap && over && !late && <OverCapacity cap={cap} setup={setup} onCancel={() => setConfirm(false)} />}
+      {late?.r.late && <LatePlanChoice late={late.r.late} student={late.student} busy={building} onChoose={choose} />}
+      {buildError && <ErrorNote onRetry={() => build()}>{buildError}</ErrorNote>}
       <Footer onBack={onBack} next={
         <button className="btn pri" type="button" disabled={building || checks.loading} aria-busy={building} onClick={onBuild}>
-          {building ? "Building your plan…" : confirm && over ? `Build with ${cap!.extraTerms} more ${cap!.extraTerms === 1 ? "term" : "terms"}` : hadPlan ? "Rebuild my plan" : "Build my plan"}
+          {building ? "Building your plan…" : late ? `Build with ${lateTerms} more ${lateTerms === 1 ? "term" : "terms"}` : confirm && over ? `Build with ${cap!.extraTerms} more ${cap!.extraTerms === 1 ? "term" : "terms"}` : hadPlan ? "Rebuild my plan" : "Build my plan"}
         </button>
       } />
     </section>
@@ -592,11 +616,38 @@ function InputIssues({ issues }: { issues: InputIssue[] }) {
   );
 }
 
+function LatePlanChoice({ late, student, busy, onChoose }: { late: LatePlan; student: StudentInput; busy: boolean; onChoose: (o: LateOption) => void }) {
+  const n = late.extraTerms;
+  const opts = useAsync(JSON.stringify(student), (signal) => api.lateOptions({ student }, signal));
+  const options = opts.data?.options ?? [];
+  return (
+    <section className="term over" aria-labelledby="late-h">
+      <div className="th"><h3 id="late-h">Your courses run to {termLabel(late.graduationStrm)}</h3><span className="tc">Target {termLabel(late.targetStrm)}</span></div>
+      <div className="over-b">
+        <p>Everything fits with {n} more {n === 1 ? "term" : "terms"} after {termLabel(late.targetStrm)}{options.length ? ", or one of these finishes sooner" : ""}.</p>
+        {opts.loading && <Loading>Looking for ways to finish sooner</Loading>}
+        {options.length > 0 && (
+          <ul className="alts">
+            {options.map((o) => (
+              <li key={o.id}>
+                <span className="alt-t">{o.label}</span>
+                <span className="sm mu">{o.onTime ? `Finishes on time, ${termLabel(o.graduationStrm)}` : `Finishes ${termLabel(o.graduationStrm)}`}</span>
+                <button type="button" className="btn s" disabled={busy} onClick={() => onChoose(o)}>Use this</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** Settings each engine alternative changes. */
 function alternativePatch(change: string): Partial<Setup> | null {
   if (/^take 4 courses/.test(change)) return { load: 4 };
   if (/^take 5 courses/.test(change)) return { load: "overload" };
   if (/summer/.test(change)) return { summer: true };
+  if (/gap semester/.test(change)) return { gap: { on: false, terms: [] } };
   const y = /graduate in ([\d.]+) years/.exec(change);
   if (y) return { years: Number(y[1]) as Years };
   return null;

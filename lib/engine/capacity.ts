@@ -119,8 +119,8 @@ export function creditCheck(input: CapacityInput): CapacityResult {
   const cgsSummer = student.cgs ? cgsCalendar(student.entryStrm).summer : null;
   const core = student.cgs ? cgsCore(student, catalog, (code) => pool.some((x) => x.code === code)) : [];
   const summerCredits = cgsSummer ? cgsSummerCredits(core, cgsSummer) : 0;
-  const capFor = (p: Preferences) =>
-    remainingTerms(student, startStrm, p).map((s) => {
+  const capFor = (p: Preferences, who: Student = student) =>
+    remainingTerms(who, startStrm, p).map((s) => {
       if (s === cgsSummer)
         return { strm: s, label: parseStrm(s).label, kind: "summer" as const, credits: summerCredits, reason: `required CGS summer term: ${summerCredits} credits` };
       const t = termCapacity(s, p, input.abroadPrograms);
@@ -146,6 +146,10 @@ export function creditCheck(input: CapacityInput): CapacityResult {
     if (prefs.load === 3) tryAlt("take 4 courses a term", { ...prefs, load: 4 });
     if (!prefs.summer) tryAlt("add summer sessions", { ...prefs, summer: true });
     if (prefs.load !== "overload") tryAlt("take 5 courses a term (overload, past 18 credits)", { ...prefs, load: "overload" });
+    if (student.leaves?.length) {
+      const cap = capFor(prefs, { ...student, leaves: [] }).reduce((s, t) => s + t.credits, 0);
+      alternatives.push({ change: student.leaves.length === 1 ? "stay at BU through the gap semester" : "stay at BU through the gap semesters", capacityCredits: cap, fits: cap >= needed });
+    }
     if (prefs.graduationTargetYears < 4) {
       const years = prefs.graduationTargetYears === 3 ? 3.5 : 4;
       tryAlt(`graduate in ${years} years`, { ...prefs, graduationTargetYears: years as 3.5 | 4 });

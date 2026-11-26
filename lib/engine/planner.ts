@@ -187,7 +187,12 @@ export function planDegree(input: PlannerInput): PlannerResult {
     if (extraAdded >= maxExtra) return null;
     const last = terms[terms.length - 1]?.strm ?? target;
     let s = nextTerm(last, false);
-    if (gradStart) while (s >= gradStart && s <= gradTerms[gradTerms.length - 1].strm) s = nextTerm(s, false);
+    const away = new Set(student.leaves ?? []);
+    for (;;) {
+      if (gradStart && s >= gradStart && s <= gradTerms[gradTerms.length - 1].strm) s = nextTerm(s, false);
+      else if (away.has(s)) s = nextTerm(s, false);
+      else break;
+    }
     const t = mkTerm(s, "extra");
     terms.push(t);
     extraAdded += 1;

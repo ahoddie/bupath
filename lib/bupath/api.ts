@@ -5,12 +5,12 @@ import type { CourseInfo, CourseSearchResponse } from "../../app/api/courses/rou
 import type { AuditResult } from "../engine/audit";
 import type { CapacityResult } from "../engine/capacity";
 import type { BuildIssue, SetSource } from "../engine/requirements";
-import type { HubAlternative, ProgramSummary, StudentInput, TranscriptResponse } from "../engine/service";
+import type { HubAlternative, LateOption, LatePlan, ProgramSummary, StudentInput, TranscriptResponse } from "../engine/service";
 import type { Plan, Strm } from "../engine/types";
 import type { Issue } from "../engine/validate";
 import type { InputIssue } from "../engine/validate-input";
 
-export type { AbroadProgramSummary, AuditResult, HubAlternative, CapacityResult, CourseInfo, InputIssue, Issue, Plan, ProgramSummary, SetSource, StudentInput, TranscriptResponse };
+export type { AbroadProgramSummary, AuditResult, HubAlternative, LateOption, LatePlan, CapacityResult, CourseInfo, InputIssue, Issue, Plan, ProgramSummary, SetSource, StudentInput, TranscriptResponse };
 
 export type RequirementsSummary = { sources: SetSource[]; issues: BuildIssue[]; totalCredits: number };
 
@@ -54,9 +54,10 @@ export const api = {
   checkInput: (b: Student & { plan?: Plan }, signal?: AbortSignal) => post<{ issues: InputIssue[] }>("/api/engine/check-input", b, signal),
   creditCheck: (b: Student, signal?: AbortSignal) => post<CapacityResult>("/api/engine/credit-check", b, signal),
   audit: (b: Student & { plan?: Plan }, signal?: AbortSignal) => post<{ requirements: RequirementsSummary; audit: AuditResult }>("/api/engine/audit", b, signal),
-  plan: (b: Student, signal?: AbortSignal) => post<{ requirements: RequirementsSummary; plan: Plan; audit: AuditResult; issues: Issue[]; courses?: CourseInfo[] }>("/api/engine/plan", b, signal),
+  plan: (b: Student, signal?: AbortSignal) => post<{ requirements: RequirementsSummary; plan: Plan; audit: AuditResult; issues: Issue[]; courses?: CourseInfo[]; late?: LatePlan }>("/api/engine/plan", b, signal),
   checkPlan: (b: Student & { plan: Plan }, signal?: AbortSignal) => post<{ issues: Issue[] }>("/api/engine/check-plan", b, signal),
   offerings: (b: { courses: string[]; terms: Strm[] }, signal?: AbortSignal) => post<{ predictions: { course: string; strm: Strm; probability: number; reason: string }[] }>("/api/engine/offerings", b, signal),
+  lateOptions: (b: Student, signal?: AbortSignal) => post<{ late: LatePlan | null; options: LateOption[] }>("/api/engine/late-options", b, signal),
   hubAlternatives: (b: Student & { plan: Plan; code: string; strm: Strm }, signal?: AbortSignal) => post<{ units: string[]; alternatives: HubAlternative[] }>("/api/engine/hub-alternatives", b, signal),
   courses: (codes: string[], signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", { codes }, signal),
   search: (q: { q: string; hub?: string; dept?: string; limit?: number; offset?: number }, signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", q, signal),

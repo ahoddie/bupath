@@ -355,6 +355,8 @@ export interface Student {
   accelerated?: { gradSetId: string; gradStartStrm: Strm };
   /** College of General Studies: the CGS sets, taken in years 1 and 2 before the continuing school. */
   cgs?: CgsPath;
+  /** Fall or spring terms away from BU (gap semesters): nothing is planned in them. */
+  leaves?: Strm[];
 }
 
 /** The CGS program of study and CGS school set ids, for a student who starts in CGS. */

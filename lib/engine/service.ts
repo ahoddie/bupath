@@ -74,7 +74,7 @@ function check(req: StudentRequest | undefined): StudentInput {
 function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements } {
   const built = requirementsFor(data, s.selection);
   const prefs: Preferences = { ...s.prefs, abroadTerms: s.prefs.abroadTerms ?? [], mustTake: s.prefs.mustTake ?? [], locked: s.prefs.locked ?? [] };
-  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: built.sets, accelerated: built.accelerated, cgs: built.cgs }, built };
+  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: built.sets, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built };
 }
 
 const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
@@ -201,16 +201,66 @@ export function runCreditCheck(data: EngineData, req: StudentRequest): CapacityR
 export function runPlan(
   data: EngineData,
   req: StudentRequest & { startStrm?: Strm; options?: Omit<PlannerOptions, "timing"> },
-): { requirements: ReturnType<typeof requirementsSummary>; plan: Plan; audit: AuditResult; issues: Issue[]; courses: CourseInfo[] } {
+): { requirements: ReturnType<typeof requirementsSummary>; plan: Plan; audit: AuditResult; issues: Issue[]; courses: CourseInfo[]; late?: LatePlan } {
   const s = check(req);
   const { student, built } = studentOf(data, s);
   const timing = timingOf(data, student);
-  const startStrm = req.startStrm ?? firstOpenTerm(req, student);
-  const r = planDegree({ catalog: data.catalog, student, startStrm, offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { ...req.options, timing } });
+  const r = planDegree({ catalog: data.catalog, student, startStrm: req.startStrm ?? firstOpenTerm(req, student), offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { ...req.options, timing } });
   const issues = validatePlan({ catalog: data.catalog, student, plan: r.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, auditResult: r.audit, timing });
   // titles and Hub units for every course the plan page shows, so it paints them on arrival
   const courses = courseInfos(data.catalog, [...r.plan.terms.flatMap((t) => t.items.map((i) => i.code)), ...student.history.map((h) => h.code), ...r.plan.flags.flatMap((f) => f.courses)]);
-  return { requirements: requirementsSummary(built), plan: r.plan, audit: r.audit, issues, courses };
+  return { requirements: requirementsSummary(built), plan: r.plan, audit: r.audit, issues, courses, late: latePlan(r.plan) };
+}
+
+/** A change that brings graduation earlier, with the term it lands in. */
+export interface LateOption {
+  id: "summer" | "load4" | "overload" | "no-gap";
+  label: string;
+  patch: { summer?: boolean; load?: Preferences["load"]; leaves?: Strm[] };
+  graduationStrm: Strm;
+  onTime: boolean;
+}
+
+/** A plan past its target and the terms it adds. */
+export interface LatePlan {
+  targetStrm: Strm;
+  graduationStrm: Strm;
+  extraTerms: number;
+}
+
+function latePlan(plan: Plan): LatePlan | undefined {
+  const target = plan.targetGraduationStrm;
+  const grad = plan.graduationStrm;
+  if (!grad || grad <= target) return undefined;
+  const extraTerms = plan.terms.filter((t) => t.strm > target && (t.kind === "regular" || t.kind === "extra") && t.items.length).length;
+  return { targetStrm: target, graduationStrm: grad, extraTerms };
+}
+
+/** For a plan past its target: the setting changes that finish sooner, each planned through. */
+export function lateOptions(data: EngineData, req: StudentRequest): { late: LatePlan | null; options: LateOption[] } {
+  const s = check(req);
+  const { student } = studentOf(data, s);
+  const timing = timingOf(data, student);
+  const planFor = (st: Student) =>
+    planDegree({ catalog: data.catalog, student: st, startStrm: firstOpenTerm(req, st), offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { timing } });
+  const plan = planFor(student).plan;
+  const late = latePlan(plan) ?? null;
+  if (!late) return { late, options: [] };
+  const target = late.targetStrm;
+  const grad = late.graduationStrm;
+  const p = student.prefs;
+  const tries: Omit<LateOption, "graduationStrm" | "onTime">[] = [];
+  if (!p.summer) tries.push({ id: "summer", label: "Add summer sessions", patch: { summer: true } });
+  if (p.load === 3) tries.push({ id: "load4", label: "Take 4 courses a term", patch: { load: 4 } });
+  if (p.load !== "overload") tries.push({ id: "overload", label: "Take 5 courses a term", patch: { load: "overload" } });
+  if (student.leaves?.length) tries.push({ id: "no-gap", label: student.leaves.length === 1 ? "Stay at BU through the gap semester" : "Stay at BU through the gap semesters", patch: { leaves: [] } });
+  const options: LateOption[] = [];
+  for (const t of tries) {
+    const st: Student = { ...student, prefs: { ...p, ...(t.patch.summer !== undefined ? { summer: t.patch.summer } : {}), ...(t.patch.load !== undefined ? { load: t.patch.load } : {}) }, leaves: t.patch.leaves ?? student.leaves };
+    const g = planFor(st).plan.graduationStrm;
+    if (g && g < grad) options.push({ ...t, graduationStrm: g, onTime: g <= target });
+  }
+  return { late, options };
 }
 
 export function checkPlan(data: EngineData, req: StudentRequest & { plan: Plan }): { issues: Issue[] } {
