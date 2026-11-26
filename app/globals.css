@@ -474,6 +474,7 @@ label.file-up { position: relative; cursor: pointer; justify-self: start; }
 .pick-l button:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
 .pick-l .ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-l .cr { color: var(--ink-2); font-size: 13px; }
+.pick-l mark { background: var(--sand); color: var(--ink); font-weight: 600; border-radius: var(--r-xs); }
 .pick-e { padding: 8px 10px; }
 .tx-e .pick { position: relative; }
 .tx-e .pick-l { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; background: var(--paper); border-color: var(--ink); }

@@ -98,6 +98,21 @@ export function StackBar({ d, p, pl, goal }: { d: number; p: number; pl: number;
   );
 }
 
+/** A title with the words a search matched marked. */
+export function MatchedText({ text, ranges }: { text: string; ranges?: [number, number][] }) {
+  if (!ranges?.length) return <>{text}</>;
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
+    if (a < at || b <= a) continue;
+    if (a > at) out.push(text.slice(at, a));
+    out.push(<mark key={a}>{text.slice(a, b)}</mark>);
+    at = b;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return <>{out}</>;
+}
+
 /** Search the BU catalog and pick a course. `hub` narrows it to one BU Hub unit. */
 export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
   label: string; onPick: (c: { code: string; title: string; credits: number }) => void; autoFocus?: boolean; hub?: string; skip?: Set<string>;
@@ -110,7 +125,7 @@ export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
     <div className="pick">
       <label className="pick-f">
         <Search strokeWidth={SW} aria-hidden="true" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={hub ? `Search ${hubName(hub)} courses` : "Course code or title"} aria-label={label} autoFocus={autoFocus} autoComplete="off" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={hub ? `Search ${hubName(hub)} courses` : "Course code, title or topic"} aria-label={label} autoFocus={autoFocus} autoComplete="off" />
         {r.loading && <LoaderCircle className="spin" strokeWidth={SW} aria-label="Searching" />}
       </label>
       {r.error && <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote>}
@@ -119,7 +134,7 @@ export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
           {hits.map((c) => (
             <li key={c.code}>
               <button type="button" onClick={() => { onPick(c); setQ(""); }}>
-                <span className="code">{c.code}</span><span className="ttl">{c.title}</span><span className="cr">{c.credits}</span>
+                <span className="code">{c.code}</span><span className="ttl" title={c.title}><MatchedText text={c.title} ranges={c.titleMatches} /></span><span className="cr">{c.credits}</span>
               </button>
             </li>
           ))}
