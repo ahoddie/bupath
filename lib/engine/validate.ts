@@ -119,6 +119,8 @@ export function validatePlan(input: ValidateInput): Issue[] {
         done.add(p.code);
         if (p.strm < strm) credits += p.credits;
       }
+    // free electives and other open slots earn credits toward standing too
+    for (const t of terms) if (t.strm < strm) for (const i of t.items) if (!i.code) credits += i.credits;
     return { done, credits };
   };
 

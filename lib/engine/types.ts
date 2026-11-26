@@ -200,6 +200,8 @@ export interface OfferingHistory {
   byCourse: ReadonlyMap<string, OfferingRecord[]>;
   /** Current Bulletin year, e.g. "2026-2027": courses absent from it are treated as no longer listed. */
   currentCatalogYear: string;
+  /** Courses that run only abroad: their program lists change year to year, so they stay out of calibration. */
+  abroadOnly?: ReadonlySet<string>;
 }
 
 export type Confidence = "high" | "medium" | "low";

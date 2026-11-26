@@ -54,10 +54,10 @@ export function courseFromRow(r: CourseRow): Course {
     credits: r.credits ?? r.credits_min ?? BU_RULES.creditsPerCourse,
     creditsMin: r.credits_min ?? null,
     creditsMax: r.credits_max ?? null,
-    prerequisites: r.prerequisites ?? null,
+    prerequisites: withoutSelf(r.prerequisites ?? null, r.code),
     prerequisitesParse: (r.prerequisites_parse as Course["prerequisitesParse"]) ?? "none",
     prerequisitesRaw: r.prerequisites_raw ?? null,
-    corequisites: r.corequisites ?? null,
+    corequisites: withoutSelf(r.corequisites ?? null, r.code),
     crossListings: r.cross_listings ?? [],
     hubUnits: r.hub_units ?? [],
     attributes,
@@ -136,7 +136,7 @@ export function offeringHistoryFromSections(
   for (const r of [...agg.values()].sort((a, b) => a.course.localeCompare(b.course) || a.strm.localeCompare(b.strm))) {
     byCourse.set(r.course, [...(byCourse.get(r.course) ?? []), r]);
   }
-  return { terms: observed, byCourse, currentCatalogYear };
+  return { terms: observed, byCourse, currentCatalogYear, abroadOnly: abroadOnlyCourses(sections) };
 }
 
 /** A program record as in `data/catalog/<year>/programs/<id>.json`. */
@@ -221,4 +221,17 @@ export function abroadProgramFromRow(r: AbroadRow): AbroadProgram {
     offeredCourses: r.bu_courses_listed ?? [],
     hubOffered: r.hub_offered_raw ?? [],
   };
+}
+
+/** A course listed as its own prerequisite is a parse of a note ("ED 410 section C1 open to…"), not a rule. */
+function withoutSelf(node: RuleNode | null, code: string): RuleNode | null {
+  if (!node) return null;
+  if (node.type === "course") return node.course === code ? null : node;
+  if (!("children" in node) || !Array.isArray(node.children)) return node;
+  const kids = node.children.map((c) => withoutSelf(c, code)).filter((c): c is RuleNode => c !== null);
+  if (kids.length === node.children.length) return node;
+  if (!kids.length) return null;
+  if (node.type === "all_of" || node.type === "one_of") return kids.length === 1 ? kids[0] : { ...node, children: kids };
+  if (node.type === "n_of") return { ...node, n: Math.min(node.n ?? kids.length, kids.length), children: kids } as RuleNode;
+  return { ...node, children: kids } as RuleNode;
 }

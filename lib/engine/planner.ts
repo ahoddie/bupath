@@ -268,20 +268,26 @@ export function planDegree(input: PlannerInput): PlannerResult {
     !historyCodes.has(code) && !prefs.mustTake.includes(code) && !lockedCodes.has(code) &&
     (/^CAS CC /.test(code) || (/^KHC /.test(code) && !inKhc) || (/^CGS /.test(code) && !cgsCal));
   const avoidRank = (code: string) => (programOnly(code) ? 50 : 0) + 1 - bestProb(code);
-  /** Courses a pick brings with it: its whole unmet prerequisite chain (a chain with no plannable path counts as 4). */
+  /** Courses a pick brings with it: its whole unmet prerequisite and corequisite chain (one with no plannable path counts as 4). */
   const prereqGap = (code: string) => {
     const done = new Set([...historyCodes, ...chosen.keys(), ...lockedCodes]);
     const extra = new Set<string>();
+    // prerequisites and corequisites both come along, each with its own chain
     const walk = (c: string, depth: number): number => {
-      const pre = coursePath(catalog.get(c)?.prerequisites);
-      if (!pre || depth > 5) return 0;
-      const need = coursesToMeet(pre, { catalog, done: new Set([...done, ...extra]), creditsEarned: 999 }, avoidRank);
-      if (need === null) return 4;
+      if (depth > 5) return 0;
       let n = 0;
-      for (const x of need) {
-        if (extra.has(x)) continue;
-        extra.add(x);
-        n += 1 + walk(x, depth + 1);
+      for (const tree of [coursePath(catalog.get(c)?.prerequisites), catalog.get(c)?.corequisites]) {
+        if (!tree) continue;
+        const need = coursesToMeet(tree, { catalog, done: new Set([...done, ...extra, c]), creditsEarned: 999 }, avoidRank);
+        if (need === null) {
+          n += 4;
+          continue;
+        }
+        for (const x of need) {
+          if (extra.has(x)) continue;
+          extra.add(x);
+          n += 1 + walk(x, depth + 1);
+        }
       }
       return n;
     };
@@ -321,6 +327,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   };
 
   const placeholders: { label: string; credits: number; for: { setId: string; path: string }; graduate: boolean }[] = [];
+  // slots with no course found, reported only if still open once choosing is done
+  const noCandidate = new Map<string, string>();
   // "any course" slots (CGS's electives outside CGS) fill last, from what the other requirements already chose
   let anyCoursePass = false;
   const fillLayers = (sets: RequirementSet[], graduate: boolean) => {
@@ -367,8 +375,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
             added += 1;
             pickedThisRound.push(code);
           }
-          if (needCourses > 0 && round === 2)
-            flags.push({ code: "NO_CANDIDATE", courses: [], reason: `No course found for ${slot.label} (${slot.setId})` });
+          if (needCourses > 0 && round === 2) noCandidate.set(`${slot.setId}|${slot.path}`, `No course found for ${slot.label} (${slot.setId})`);
         }
         if (!added) break;
       }
@@ -384,6 +391,16 @@ export function planDegree(input: PlannerInput): PlannerResult {
     false,
   );
   if (gradId) fillLayers(student.programs.filter((s) => s.id === gradId), true);
+
+  // a pick the audit counts nowhere (a cap such as "no more than three outside the department"
+  // turned it away) only adds a course: drop it
+  {
+    const used = new Set(runAudit().assignments.map((x) => x.code));
+    // picks made for a requirement only: your own choices and the CGS core stay
+    for (const [code, w] of [...chosen]) if (w.rank > 0 && w.for.length && !used.has(code)) chosen.delete(code);
+    const stillOpen = new Set(runAudit().sets.flatMap((x) => x.open.filter((o) => o.missingCourses > 0).map((o) => `${o.setId}|${o.path}`)));
+    for (const [k, reason] of noCandidate) if (stillOpen.has(k)) flags.push({ code: "NO_CANDIDATE", courses: [], reason });
+  }
 
   // prerequisite and corequisite closure
   for (let pass = 0; pass < 10; pass++) {

@@ -39,7 +39,7 @@ export interface OfferingParams {
 }
 
 /** Bump when the model changes, so cached offering tables are rebuilt. */
-export const OFFERING_MODEL_VERSION = 3;
+export const OFFERING_MODEL_VERSION = 6;
 
 export const DEFAULT_PARAMS: OfferingParams = { decay: 0.75, priorStrength: 1, notInBulletinFactor: 0.1 };
 
@@ -121,13 +121,17 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
   const termsBySeason = new Map<Season, ObservedTerm[]>();
   for (const t of evidence) termsBySeason.set(t.season, [...(termsBySeason.get(t.season) ?? []), t]);
 
+  const deptGap = deptGaps(history);
+
   const trialsFor = (code: string, season: Season): Trial[] => {
     const ran = ranIn.get(code) ?? new Set<Strm>();
     const first = firstYearListed(code, opts.catalog);
     const firstRun = [...ran].sort()[0];
     // a course listed later than Fall 2022 is not penalised for terms before it existed
     const startYear = Math.min(first ?? -Infinity, firstRun ? parseStrm(firstRun).year : Infinity);
+    const d = deptKey(code);
     return (termsBySeason.get(season) ?? [])
+      .filter((t) => !deptGap.has(`${d}|${t.strm}`))
       .filter((t) => startYear === -Infinity || startYear === Infinity || t.year >= startYear)
       .map((t) => ({ year: t.year, ran: ran.has(t.strm) }));
   };
@@ -281,6 +285,34 @@ function clamp(p: number): number {
   return Math.min(0.995, Math.max(0.005, p));
 }
 
+/**
+ * (department|term) pairs where the schedule scrape is thin: a department with under 40%
+ * of its usual sections for that season. Its courses count as unobserved there, not as not running.
+ */
+export function deptGaps(history: OfferingHistory): Set<string> {
+  const complete = history.terms.filter((t) => t.complete);
+  const known = new Set(complete.map((t) => t.strm));
+  const bySeason = new Map<Season, ObservedTerm[]>();
+  for (const t of complete) bySeason.set(t.season, [...(bySeason.get(t.season) ?? []), t]);
+  const deptSections = new Map<string, Map<Strm, number>>();
+  for (const [code, recs] of history.byCourse)
+    for (const r of recs) {
+      if (!known.has(r.strm) || r.sectionCount <= 0) continue;
+      const m = deptSections.get(deptKey(code)) ?? new Map<Strm, number>();
+      m.set(r.strm, (m.get(r.strm) ?? 0) + r.sectionCount);
+      deptSections.set(deptKey(code), m);
+    }
+  const gap = new Set<string>();
+  for (const [d, byTerm] of deptSections)
+    for (const ts of bySeason.values()) {
+      const counts = ts.map((t) => byTerm.get(t.strm) ?? 0).sort((x, y) => x - y);
+      const median = counts[Math.floor(counts.length / 2)] ?? 0;
+      if (median < 5) continue;
+      for (const t of ts) if ((byTerm.get(t.strm) ?? 0) < 0.4 * median) gap.add(`${d}|${t.strm}`);
+    }
+  return gap;
+}
+
 // ---------------------------------------------------------------- calibration
 
 /** Isotonic regression by pool-adjacent-violators. Ties in p are pooled first. */
@@ -389,13 +421,15 @@ function scoreYear(history: OfferingHistory, year: string, opts: FitOptions) {
   const model = fitOfferingModel({ ...history, currentCatalogYear: year }, { ...opts, before });
   const evidence = new Set(model.evidenceTerms.map((t) => t.strm));
   const population = [...history.byCourse.entries()]
-    .filter(([, recs]) => recs.some((r) => evidence.has(r.strm) && r.sectionCount > 0))
+    .filter(([code, recs]) => !history.abroadOnly?.has(code) && recs.some((r) => evidence.has(r.strm) && r.sectionCount > 0))
     .map(([code]) => code)
     .sort();
   const terms = termsOfYear(history, year);
+  const gap = deptGaps(history);
   const rows: { code: string; strm: Strm; season: Season; raw: number; cal: number; base: 0 | 1; y: 0 | 1 }[] = [];
   for (const t of terms) {
     for (const code of population) {
+      if (gap.has(`${deptKey(code)}|${t.strm}`)) continue;
       const recs = history.byCourse.get(code) ?? [];
       const ran = new Set(recs.filter((r) => r.sectionCount > 0).map((r) => r.strm));
       const pred = model.predict(code, t.strm);
