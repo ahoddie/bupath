@@ -72,7 +72,7 @@ function check(req: StudentRequest | undefined): StudentInput {
 function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements } {
   const built = requirementsFor(data, s.selection);
   const prefs: Preferences = { ...s.prefs, abroadTerms: s.prefs.abroadTerms ?? [], mustTake: s.prefs.mustTake ?? [], locked: s.prefs.locked ?? [] };
-  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: built.sets, accelerated: built.accelerated }, built };
+  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: built.sets, accelerated: built.accelerated, cgs: built.cgs }, built };
 }
 
 const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
@@ -80,7 +80,7 @@ const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
 /** Timing rows: the defaults plus Bulletin wording (course descriptions are read once per catalog). */
 const timingOf = (data: EngineData, student: Student) => [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, data.catalog)];
 
-const requirementsSummary = (b: BuiltRequirements) => ({ sources: b.sources, issues: b.issues, totalCredits: b.totalCredits, accelerated: b.accelerated });
+const requirementsSummary = (b: BuiltRequirements) => ({ sources: b.sources, issues: b.issues, totalCredits: b.totalCredits, accelerated: b.accelerated, cgs: b.cgs });
 
 // ---------------------------------------------------------------- operations
 

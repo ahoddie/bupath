@@ -47,6 +47,7 @@ export function matchesFilter(code: string, f: PatternFilter, catalog: Catalog):
   const c: Course | undefined = catalog.get(code);
   if (f.exclude?.some((x) => sameCourse(x, code, catalog))) return false;
   if (f.school && f.school !== p.school) return false;
+  if (f.exclude_schools?.includes(p.school)) return false;
   if (f.dept && f.dept !== p.dept) return false;
   if (f.depts && !f.depts.includes(p.dept)) return false;
   if (f.min_number != null && p.numeric < f.min_number) return false;
@@ -74,6 +75,7 @@ export function describeFilter(f: PatternFilter): string {
   else if (f.max_number != null) parts.push(`numbered up to ${f.max_number}`);
   if (f.hub) parts.push(`carrying HUB ${f.hub}`);
   if (f.attribute) parts.push(`with attribute ${f.attribute}`);
+  if (f.exclude_schools?.length) parts.push(`outside ${f.exclude_schools.join(", ")}`);
   if (f.exclude?.length) parts.push(`except ${f.exclude.join(", ")}`);
   return parts.length ? `any course ${parts.join(", ")}` : "any course";
 }

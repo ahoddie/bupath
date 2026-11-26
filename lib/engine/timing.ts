@@ -8,7 +8,8 @@
  * the academic year). The final year is the year of the target graduation term.
  */
 import { matchesFilter, parseCode } from "./rules";
-import { academicYear, nextTerm, parseStrm, targetGraduationStrm } from "./terms";
+import { degreeTarget } from "./cgs";
+import { academicYear, nextTerm, parseStrm } from "./terms";
 import type { Catalog, Load, PatternFilter, RequirementSet, RuleNode, Strm, Student } from "./types";
 
 // ---------------------------------------------------------------- years
@@ -20,7 +21,7 @@ export function yearOfStudy(entry: Strm, strm: Strm): number {
 }
 
 export function finalYear(student: Student): number {
-  return yearOfStudy(student.entryStrm, targetGraduationStrm(student.entryStrm, student.prefs.graduationTargetYears));
+  return yearOfStudy(student.entryStrm, degreeTarget(student));
 }
 
 /** The first fall of the degree (the entry term if it is a fall). */

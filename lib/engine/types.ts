@@ -85,6 +85,10 @@ export interface PatternFilter {
   hub?: HubCode | string;
   attribute?: string;
   exclude?: string[];
+  /** Any course (the hand-drafting spec's free-elective filter); other keys narrow it. */
+  any_course?: boolean;
+  /** School prefixes whose courses do not match ("CGS"). */
+  exclude_schools?: string[];
   /** Set when the rule could not be expressed with the other keys: the engine cannot evaluate it. */
   free_text?: string;
 }
@@ -343,6 +347,14 @@ export interface Student {
   programs: RequirementSet[];
   /** 4+1: the graduate set id and the graduate year's first term. */
   accelerated?: { gradSetId: string; gradStartStrm: Strm };
+  /** College of General Studies: the CGS sets, taken in years 1 and 2 before the continuing school. */
+  cgs?: CgsPath;
+}
+
+/** The CGS program of study and CGS school set ids, for a student who starts in CGS. */
+export interface CgsPath {
+  programSetId: string;
+  schoolSetId?: string;
 }
 
 // ---------------------------------------------------------------- plan

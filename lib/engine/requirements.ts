@@ -9,7 +9,8 @@
  * the Bulletin rules out come back as issues.
  */
 import { policiesFrom, layerForProgramKind, type ProgramFile } from "./adapters";
-import { BU_RULES, type RequirementSet, type RuleNode, type Strm } from "./types";
+import { CGS_PROGRAM_ID, withLondonSections } from "./cgs";
+import { BU_RULES, type CgsPath, type RequirementSet, type RuleNode, type Strm } from "./types";
 
 // ---------------------------------------------------------------- inputs
 
@@ -46,6 +47,8 @@ export interface ProgramSelection {
   special?: string[];
   /** Bachelor's-to-master's program and the first term of the graduate year. */
   accelerated?: { programId: string; gradStartStrm: Strm };
+  /** Starts in the College of General Studies; `college` is then the school the student continues into, and the majors and minors are that school's. */
+  cgs?: boolean;
 }
 
 // ---------------------------------------------------------------- outputs
@@ -63,7 +66,8 @@ export type BuildIssueCode =
   | "MAJOR_OUTSIDE_COLLEGE"
   | "SECOND_COLLEGE_LAYER_ADDED"
   | "SECOND_COLLEGE_LAYER_SKIPPED"
-  | "ACCELERATED_MAJOR_MISSING";
+  | "ACCELERATED_MAJOR_MISSING"
+  | "CGS_CONTINUING_SCHOOL_MISSING";
 
 export interface BuildIssue {
   code: BuildIssueCode;
@@ -94,6 +98,8 @@ export interface BuiltRequirements {
   totalCredits: number;
   /** For `Student.accelerated`. */
   accelerated?: { gradSetId: string; gradStartStrm: Strm };
+  /** For `Student.cgs`: the CGS program of study and CGS school set ids. */
+  cgs?: CgsPath;
 }
 
 export const DUAL_DEGREE_CREDITS = 160;
@@ -154,8 +160,19 @@ function stripReferences(node: RuleNode, test: (n: RuleNode) => boolean): RuleNo
   return node;
 }
 
+/** "Any course", with nothing to narrow it. */
+const isAnyCourse = (n: RuleNode) => {
+  if (n.type !== "pattern" || !n.filter.any_course) return false;
+  const { any_course: _a, ...rest } = n.filter as Record<string, unknown>;
+  return Object.values(rest).every((v) => v == null);
+};
+
 const isLayerRef = (n: RuleNode) =>
   (n.type === "pattern" && !!n.filter.free_text && LAYER_REFERENCE.test(n.filter.free_text)) ||
+  // structured references to another set in the list ("completed all CGS course requirements", "University Policy")
+  (n.type === "pattern" && ("program_id" in n.filter || "requirement_set" in n.filter)) ||
+  // a unit total over any course: the audit counts the degree total itself (CGS's 63 units by year 2 is a plan check)
+  (n.type === "credits_from" && n.children.length > 0 && n.children.every(isAnyCourse)) ||
   // the 128-unit total is counted by the audit itself
   (n.type === "credits_from" && n.children.every((c) => c.type === "pattern" && !!c.filter.free_text && LAYER_REFERENCE.test(c.filter.free_text)));
 
@@ -180,6 +197,13 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
   const sources: SetSource[] = [];
   const year = sel.catalogYear;
   const college = schoolKey(sel.college);
+  if (sel.cgs && college === "cgs")
+    issues.push({
+      code: "CGS_CONTINUING_SCHOOL_MISSING",
+      severity: "error",
+      programs: [CGS_PROGRAM_ID],
+      reason: "CGS students finish their degree in another school, so the college here is the school they continue into (CAS, COM, Questrom and others)",
+    });
 
   const programRows = (id: string) => lib.programs.filter((p) => p.program_id === id);
   const layerRows = (type: LayerSetFile["owner_type"], owner?: string) =>
@@ -320,7 +344,28 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
       m === primary ? "primary major" : m.mode === "dual_degree" ? "second degree's major" : "second major",
     );
 
-  addLayer("school", college, "college", `${college.toUpperCase()} college`, `home college (${college.toUpperCase()})`);
+  if (!(sel.cgs && college === "cgs"))
+    addLayer("school", college, "college", `${college.toUpperCase()} college`, sel.cgs ? `the school after CGS (${college.toUpperCase()})` : `home college (${college.toUpperCase()})`);
+
+  // ---- College of General Studies: its program of study and continuation rules, for years 1 and 2
+  let cgs: CgsPath | undefined;
+  if (sel.cgs) {
+    const file = pickYear(programRows(CGS_PROGRAM_ID), year);
+    if (!file?.rule_tree) {
+      issues.push({ code: "PROGRAM_NOT_FOUND", severity: "error", programs: [CGS_PROGRAM_ID], reason: "BUPath's catalog has no CGS Program of Study for any Bulletin year" });
+    } else {
+      fallbackNote(file.name, file.catalog_year, [CGS_PROGRAM_ID]);
+      // CGS is a school layer: its core overlays the HUB and the continuing school's sets
+      const set = fromProgram(file, "college");
+      set.name = `College of General Studies ${file.name}`;
+      set.tree = withLondonSections(set.tree);
+      add(set, file.catalog_year, "College of General Studies core, years 1 and 2");
+      cgs = { programSetId: set.id };
+    }
+    const before = sets.length;
+    addLayer("school", "cgs", "college", "CGS college", "CGS rules for continuing into a degree school");
+    if (cgs && sets.length > before) cgs.schoolSetId = sets[sets.length - 1].id;
+  }
 
   let totalCredits = BU_RULES.totalCredits;
   const otherSchools = new Set<string>();
@@ -383,5 +428,5 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
   addLayer("hub", undefined, "hub", "BU Hub", "BU Hub, required of every bachelor's student");
   addLayer("university", undefined, "university", "university-wide", "university-wide bachelor's rules");
 
-  return { sets, sources, issues, totalCredits, accelerated };
+  return { sets, sources, issues, totalCredits, accelerated, cgs };
 }

@@ -3,6 +3,7 @@
  * courses involved and a reason. The validator never changes the plan.
  */
 import { audit, buildPool, type AuditResult } from "./audit";
+import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsTermFor, isCgsCourse } from "./cgs";
 import { childrenOf, coursesNamed, creditsOf, evalPrereq, matchesFilter, nodeName, parseCode, sameCourse } from "./rules";
 import { isSummer, termLabel } from "./terms";
 import {
@@ -51,6 +52,10 @@ export type IssueCode =
   | "CAPSTONE_BEFORE_FINAL_YEAR"
   | "BULLETIN_TIMING"
   | "LEVEL_ORDER"
+  // College of General Studies
+  | "CGS_CORE_ORDER"
+  | "CGS_CORE_LATE"
+  | "CGS_CONTINUATION_UNITS"
   /** issue codes of custom timing-table rows */
   | (string & {});
 
@@ -219,10 +224,13 @@ export function validatePlan(input: ValidateInput): Issue[] {
   }
 
   // ---- offering likelihood and abroad
+  const cgsCal = student.cgs ? cgsCalendar(student.entryStrm) : null;
   for (const t of terms) {
     for (const i of t.items) {
       if (!i.code) continue;
-      if (input.offering) {
+      // the CGS core runs for each entering class in its own term
+      const cgsCoreTerm = !!cgsCal && cgsTermFor(i.code, cgsCal) === t.strm;
+      if (input.offering && !cgsCoreTerm) {
         const pred = input.offering(i.code, t.strm);
         if (pred.probability < threshold)
           issues.push({
@@ -279,6 +287,8 @@ export function validatePlan(input: ValidateInput): Issue[] {
       if (hit)
         issues.push({ code: "FORBIDDEN_PAIRING", severity: "error", courses: [], setId: set.id, reason: `${set.name} cannot be combined with ${hit.name}: "${p.text}"` });
     }
+
+  if (student.cgs) checkCgs(input, planned, history, issues);
 
   // graduation
   const lastUg = terms.filter((t) => t.kind !== "graduate" && t.items.length).map((t) => t.strm).pop() ?? null;
@@ -482,4 +492,52 @@ function checkPacing(
         });
     }
 
+}
+
+/** CGS: the core in its order inside years 1 and 2, and the units to continue into a degree school. */
+function checkCgs(
+  input: ValidateInput,
+  planned: { code: string; strm: Strm; credits: number }[],
+  history: Student["history"],
+  issues: Issue[],
+) {
+  const { catalog, student } = input;
+  const entry = student.entryStrm;
+  const cal = cgsCalendar(entry);
+  const step = [cal.spring1, cal.summer, cal.fall2, cal.spring2];
+  const core = planned.filter((p) => isCgsCourse(p.code) && cgsTermFor(p.code, cal));
+  for (const p of core)
+    if (yearOfStudy(entry, p.strm) > CGS_CORE_YEARS)
+      issues.push({
+        code: "CGS_CORE_LATE",
+        severity: "error",
+        courses: [p.code],
+        strm: p.strm,
+        reason: `${p.code} is in ${termLabel(p.strm)}; the CGS core finishes by ${termLabel(cal.spring2)}, before the move into a degree school`,
+      });
+  const rank = (code: string) => step.indexOf(cgsTermFor(code, cal)!);
+  for (const a of core)
+    for (const b of core)
+      if (rank(a.code) < rank(b.code) && a.strm > b.strm && sameDeptLowerFirst(a.code, b.code) !== null)
+        issues.push({
+          code: "CGS_CORE_ORDER",
+          severity: "warning",
+          courses: [a.code, b.code],
+          strm: a.strm,
+          reason: `${a.code} (${termLabel(a.strm)}) comes before ${b.code} (${termLabel(b.strm)}) in the CGS core`,
+        });
+  // units by the end of year 2
+  const inCore = (strm?: Strm) => !strm || yearOfStudy(entry, strm) <= CGS_CORE_YEARS;
+  const units =
+    history.filter((r) => inCore(r.strm)).reduce((s, r) => s + creditsOf(r.code, catalog, r.credits), 0) +
+    input.plan.terms.filter((t) => t.kind !== "graduate" && inCore(t.strm)).reduce((s, t) => s + t.items.reduce((x, i) => x + i.credits, 0), 0);
+  const end = cal.spring2;
+  if (units < CGS_CONTINUATION_UNITS)
+    issues.push({
+      code: "CGS_CONTINUATION_UNITS",
+      severity: "warning",
+      courses: [],
+      strm: end,
+      reason: `The plan reaches ${units} units by ${termLabel(end)}; CGS students continue into a degree school with at least ${CGS_CONTINUATION_UNITS}`,
+    });
 }

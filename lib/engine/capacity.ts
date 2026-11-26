@@ -11,7 +11,8 @@
  *            load for abroad terms, and summer sessions only when allowed.
  */
 import { audit, buildPool, type AuditResult } from "./audit";
-import { nextTerm, parseStrm, targetGraduationStrm, termRange } from "./terms";
+import { cgsCalendar, cgsCore, cgsSummerCredits, degreeTerms } from "./cgs";
+import { nextTerm, parseStrm } from "./terms";
 import type { AbroadProgram, Catalog, Load, Preferences, Strm, Student, TermKind } from "./types";
 import { BU_RULES } from "./types";
 
@@ -68,8 +69,7 @@ export function regularTermCredits(load: Load): number {
 }
 
 export function remainingTerms(student: Student, startStrm: Strm, prefs: Preferences = student.prefs): Strm[] {
-  const end = targetGraduationStrm(student.entryStrm, prefs.graduationTargetYears);
-  return termRange(startStrm, end, prefs.summer);
+  return degreeTerms(student, startStrm, prefs);
 }
 
 export function termCapacity(
@@ -114,7 +114,23 @@ export function creditCheck(input: CapacityInput): CapacityResult {
   const requirement = a.under.requirementCredits;
   const needed = Math.max(a.under.creditsTo128, requirement + unresolved, hub);
 
-  const capFor = (p: Preferences) => remainingTerms(student, startStrm, p).map((s) => termCapacity(s, p, input.abroadPrograms));
+  // CGS: the required summer term holds its core courses, whether or not summers are on
+  // and a core term holds its core courses at their own credits (several carry 5) beside the other courses
+  const cgsSummer = student.cgs ? cgsCalendar(student.entryStrm).summer : null;
+  const core = student.cgs ? cgsCore(student, catalog, (code) => pool.some((x) => x.code === code)) : [];
+  const summerCredits = cgsSummer ? cgsSummerCredits(core, cgsSummer) : 0;
+  const capFor = (p: Preferences) =>
+    remainingTerms(student, startStrm, p).map((s) => {
+      if (s === cgsSummer)
+        return { strm: s, label: parseStrm(s).label, kind: "summer" as const, credits: summerCredits, reason: `required CGS summer term: ${summerCredits} credits` };
+      const t = termCapacity(s, p, input.abroadPrograms);
+      const here = core.filter((k) => k.strm === s);
+      if (t.kind !== "regular" || !here.length) return t;
+      const n = coursesPerTerm(p.load);
+      const coreCredits = here.reduce((x, k) => x + k.credits, 0);
+      const credits = Math.max(t.credits, Math.min(BU_RULES.overloadLine, coreCredits + Math.max(0, n - here.length) * BU_RULES.creditsPerCourse));
+      return { ...t, credits, reason: `${here.length} CGS core course${here.length === 1 ? "" : "s"} (${coreCredits} credits) and ${Math.max(0, n - here.length)} more` };
+    });
   const terms = capFor(prefs);
   const capacity = terms.reduce((s, t) => s + t.credits, 0);
   const gap = Math.max(0, needed - capacity);
