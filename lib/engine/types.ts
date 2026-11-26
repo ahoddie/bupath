@@ -149,6 +149,8 @@ export interface Course {
   /** 100, 200, ... */
   level: number;
   title: string;
+  /** Bulletin description; timing wording ("typically taken in the first year") is read from it. */
+  description?: string | null;
   /** Credits used for planning. Variable-credit courses use their minimum unless the record says otherwise. */
   credits: number;
   creditsMin?: number | null;

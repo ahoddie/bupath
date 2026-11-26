@@ -26,6 +26,7 @@ export interface CourseRow {
   number: string;
   level: number;
   title: string;
+  description?: string | null;
   credits: number | null;
   credits_min?: number | null;
   credits_max?: number | null;
@@ -49,6 +50,7 @@ export function courseFromRow(r: CourseRow): Course {
     number: r.number,
     level: r.level,
     title: r.title,
+    description: r.description ?? null,
     credits: r.credits ?? r.credits_min ?? BU_RULES.creditsPerCourse,
     creditsMin: r.credits_min ?? null,
     creditsMax: r.credits_max ?? null,

@@ -3,8 +3,27 @@
  * courses involved and a reason. The validator never changes the plan.
  */
 import { audit, buildPool, type AuditResult } from "./audit";
-import { childrenOf, coursesNamed, creditsOf, evalPrereq, matchesFilter, nodeName, sameCourse } from "./rules";
+import { childrenOf, coursesNamed, creditsOf, evalPrereq, matchesFilter, nodeName, parseCode, sameCourse } from "./rules";
 import { isSummer, termLabel } from "./terms";
+import {
+  DEFAULT_MIX,
+  DEFAULT_TIMING,
+  describeMix,
+  finalYear,
+  firstFall,
+  homeSchoolOf,
+  LEVEL_ORDER_RULE,
+  mixDistance,
+  mixFor,
+  nextRegularTerm,
+  rulesFor,
+  sameDeptLowerFirst,
+  timingFromBulletin,
+  yearOfStudy,
+  type MixCategory,
+  type MixTable,
+  type TimingRule,
+} from "./timing";
 import type { AbroadProgram, Catalog, OfferingPrediction, Plan, RequirementSet, RuleNode, Strm, Student } from "./types";
 import { BU_RULES } from "./types";
 
@@ -28,7 +47,19 @@ export type IssueCode =
   | "SHARED_CREDITS_EXCEEDED"
   | "TOTAL_CREDITS_UNDER"
   | "REQUIREMENT_UNPLANNED"
-  | "REQUIREMENT_NEEDS_REVIEW";
+  | "REQUIREMENT_NEEDS_REVIEW"
+  // pacing and term composition
+  | "FIRST_YEAR_WRITING_LATE"
+  | "FIRST_YEAR_EXPERIENCE_NOT_FIRST_FALL"
+  | "SECOND_YEAR_WRITING_OFF_YEAR"
+  | "LANGUAGE_SEQUENCE_GAP"
+  | "CAPSTONE_BEFORE_FINAL_YEAR"
+  | "BULLETIN_TIMING"
+  | "LEVEL_ORDER"
+  | "MAJOR_CAP_EXCEEDED"
+  | "TERM_MIX_OFF"
+  /** issue codes of custom timing-table rows */
+  | (string & {});
 
 export interface Issue {
   code: IssueCode;
@@ -49,6 +80,10 @@ export interface ValidateInput {
   /** Default: prefs.offeringThreshold ?? 0.5 */
   threshold?: number;
   auditResult?: AuditResult;
+  /** Timing table (default: DEFAULT_TIMING plus rows read from the Bulletin). */
+  timing?: TimingRule[];
+  /** Term mix table (default: DEFAULT_MIX). */
+  mix?: MixTable;
 }
 
 function leafMatches(node: RuleNode, code: string, catalog: Catalog): boolean {
@@ -317,6 +352,8 @@ export function validatePlan(input: ValidateInput): Issue[] {
             },
       );
 
+  checkPacing(input, a, planned, history, issues);
+
   const rank: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
   return issues.sort(
     (x, y) => rank[x.severity] - rank[y.severity] || (x.strm ?? "").localeCompare(y.strm ?? "") || x.code.localeCompare(y.code) || x.reason.localeCompare(y.reason),
@@ -363,4 +400,130 @@ function checkCaps(
     }
     checkCaps(set, ch, childPath, intended, catalog, issues);
   });
+}
+
+// ---------------------------------------------------------------- pacing and composition
+
+function checkPacing(
+  input: ValidateInput,
+  a: AuditResult,
+  planned: { code: string; strm: Strm; credits: number; for: { setId: string; path: string }[] }[],
+  history: Student["history"],
+  issues: Issue[],
+) {
+  const { catalog, student, plan } = input;
+  const home = homeSchoolOf(student);
+  const timing = input.timing ?? [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, catalog)];
+  const entry = student.entryStrm;
+  const yearOf = (strm: Strm) => yearOfStudy(entry, strm);
+  const lastYear = finalYear(student);
+  const fall1 = firstFall(entry);
+  const gradStart = student.accelerated?.gradStartStrm;
+  const ug = planned.filter((p) => !gradStart || p.strm < gradStart);
+
+  // year windows, first fall, final year
+  for (const p of ug) {
+    for (const r of rulesFor(p.code, timing, catalog, home)) {
+      const y = yearOf(p.strm);
+      let broken = false;
+      let why = "";
+      if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (r.maxYear != null && y > r.maxYear))) {
+        broken = true;
+        why = `planned in year ${y}`;
+      }
+      if (r.kind === "first_fall" && p.strm !== fall1) {
+        broken = true;
+        why = `planned in ${termLabel(p.strm)}, not ${termLabel(fall1)}`;
+      }
+      if (r.kind === "final_year" && y < lastYear) {
+        broken = true;
+        why = `planned in year ${y}; the final year is year ${lastYear}`;
+      }
+      if (broken)
+        issues.push({ code: r.issueCode, severity: r.severity, courses: [p.code], strm: p.strm, reason: `${p.code}: ${why}. Rule: ${r.text}` });
+    }
+  }
+
+  // consecutive sequences (languages): each next course in the regular term right after the previous
+  for (const r of timing.filter((x) => x.kind === "consecutive_sequence")) {
+    const byDept = new Map<string, { code: string; strm?: Strm; n: number }[]>();
+    const add = (code: string, strm?: Strm) => {
+      const pc = parseCode(code);
+      if (!pc || !rulesFor(code, [r], catalog, home).length) return;
+      const k = `${pc.school} ${pc.dept}`;
+      byDept.set(k, [...(byDept.get(k) ?? []), { code, strm, n: pc.numeric }]);
+    };
+    history.forEach((h) => add(h.code, h.strm));
+    ug.forEach((p) => add(p.code, p.strm));
+    for (const seq of byDept.values()) {
+      seq.sort((x, y) => x.n - y.n);
+      for (let i = 1; i < seq.length; i++) {
+        const prev = seq[i - 1];
+        const cur = seq[i];
+        if (!prev.strm || !cur.strm || prev.n === cur.n) continue;
+        const want = nextRegularTerm(prev.strm);
+        if (cur.strm !== want)
+          issues.push({
+            code: r.issueCode,
+            severity: r.severity,
+            courses: [prev.code, cur.code],
+            strm: cur.strm,
+            reason: `${cur.code} is in ${termLabel(cur.strm)}, but right after ${prev.code} (${termLabel(prev.strm)}) would be ${termLabel(want)}. Rule: ${r.text}`,
+          });
+      }
+    }
+  }
+
+  // lower level before upper level in the same department
+  const all = [...history.filter((h) => h.strm).map((h) => ({ code: h.code, strm: h.strm! })), ...ug];
+  for (const hi of ug)
+    for (const lo of all) {
+      if (sameDeptLowerFirst(lo.code, hi.code) !== true) continue;
+      if (lo.strm > hi.strm)
+        issues.push({
+          code: LEVEL_ORDER_RULE.issueCode,
+          severity: LEVEL_ORDER_RULE.severity,
+          courses: [hi.code, lo.code],
+          strm: hi.strm,
+          reason: `${hi.code} (${termLabel(hi.strm)}) comes before the lower-level ${lo.code} (${termLabel(lo.strm)}). Rule: ${LEVEL_ORDER_RULE.text}`,
+        });
+    }
+
+  // term composition
+  const mix = mixFor(student.prefs.load, home, input.mix ?? DEFAULT_MIX);
+  const layerOf = new Map(student.programs.map((s) => [s.id, s.layer]));
+  const catFor = (code: string | null, forRefs: { setId: string }[]): MixCategory => {
+    const layers = [
+      ...forRefs.map((f) => layerOf.get(f.setId)),
+      ...(code ? a.assignments.filter((x) => x.code === code).map((x) => layerOf.get(x.setId)) : []),
+    ];
+    if (layers.includes("major")) return "major";
+    if (layers.some((l) => l === "college" || l === "hub")) return "requirement";
+    return "flexible";
+  };
+  for (const t of plan.terms) {
+    if (t.kind !== "regular" && t.kind !== "extra") continue;
+    const counts = { major: 0, requirement: 0, flexible: 0 };
+    for (const i of t.items) if (i.credits > 0) counts[catFor(i.code, i.for)] += 1;
+    const n = counts.major + counts.requirement + counts.flexible;
+    if (n === 0) continue;
+    const majors = t.items.filter((i) => i.code && catFor(i.code, i.for) === "major").map((i) => i.code!);
+    if (counts.major > mix.maxMajor)
+      issues.push({
+        code: "MAJOR_CAP_EXCEEDED",
+        severity: "warning",
+        courses: majors.sort(),
+        strm: t.strm,
+        reason: `${t.label} has ${counts.major} major courses; the usual cap is ${mix.maxMajor}`,
+      });
+    const d = mixDistance(counts, mix);
+    if (d >= 3)
+      issues.push({
+        code: "TERM_MIX_OFF",
+        severity: "info",
+        courses: [],
+        strm: t.strm,
+        reason: `${t.label} has ${counts.major} major, ${counts.requirement} college/HUB and ${counts.flexible} elective or minor courses; a typical term is ${describeMix(mix)}`,
+      });
+  }
 }

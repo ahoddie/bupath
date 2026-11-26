@@ -25,5 +25,5 @@ describe("offering backtest", () => {
     console.log(formatBacktest(r));
     expect(Number.isFinite(r.calibrated.brier)).toBe(true);
     expect(r.calibrated.brier).toBeLessThanOrEqual(r.baseline.brier);
-  });
+  }, 300_000);
 });

@@ -5,6 +5,7 @@ export * from "./rules";
 export * from "./audit";
 export * from "./capacity";
 export * from "./offering";
+export * from "./timing";
 export * from "./planner";
 export * from "./validate";
 export * from "./adapters";

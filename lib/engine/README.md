@@ -14,6 +14,7 @@ flow.ts        min-cost flow solver used by the audit
 audit.ts       credit math and degree audit
 capacity.ts    credit check: do the programs fit in the remaining terms?
 offering.ts    offering prediction, calibration and backtest
+timing.ts      pacing rules (year timing) and the term mix
 planner.ts     semester-by-semester placement
 validate.ts    schedule checks
 adapters.ts    catalog scrape rows -> engine types (pure)
@@ -230,25 +231,80 @@ returns `{ plan, audit }`.
    option needing the fewest new courses). Unreadable requirements become
    "To confirm with an advisor" placeholders.
 2. **Place.** Locked courses stay where the student put them. The rest go in
-   topological order (prerequisites first), must-take first, then courses in
-   prerequisite chains, longest chain first, then major/college, minor,
-   special, HUB. Each goes to the earliest term where its prerequisites are
-   done, the term has room under the load and the 18-credit line (20 with
-   overload; 2 courses per summer session, summer only when allowed; abroad
-   terms take only courses the program offers), and the offering probability
-   is at least the threshold (default 0.5). Otherwise it swaps with a course
-   that can move to another likely term and re-flows that course's dependents;
-   else takes the most likely feasible term and flags
-   `LOW_OFFERING_PROBABILITY`; else opens a term past the target
-   (`PAST_TARGET`). Graduate-set courses of a 4+1 go in the linked graduate
-   year.
+   topological order (prerequisites first; must-take, then the longest
+   prerequisite chains, then lower course numbers). For each course every
+   term is scored, and the best-scoring term that passes the constraints wins:
+   - **Constraints:** prerequisites done; room under the load and the
+     18-credit line (20 with overload; 2 courses per summer session, summer
+     only when allowed; abroad terms take only courses the program offers);
+     enough regular terms left for the rest of its chain before the target;
+     at most 3 major courses in a regular term; the timing rules below; an
+     offering probability at least the threshold (default 0.5).
+   - **Score:** `3 × probability − 2 × distance from the term mix`, minus
+     a cost for summer, for putting minor and HUB courses in a year that
+     already has many, for lateness (larger for courses with long chains
+     after them), and for putting an upper-level course in the same term as,
+     or before, a lower-level course in its department.
+   - **Relaxing:** when no term passes, constraints are dropped one at a
+     time in this order: chain slack, the major cap (`MAJOR_CAP_RELAXED`),
+     timing (`TIMING_RELAXED`), then the threshold
+     (`LOW_OFFERING_PROBABILITY`). Before relaxing, a swap with a course
+     that can move to another fitting term is tried, re-flowing that
+     course's dependents. If nothing fits, a term past the target opens
+     (`PAST_TARGET`). Graduate-set courses of a 4+1 go in the linked
+     graduate year.
 3. **Fill.** Abroad terms get a coursework placeholder for the program's
-   credits; free electives fill terms toward 128, earliest first; every fall
+   credits; free electives fill terms toward 128, each in the term with the
+   fewest elective-or-minor courses (then the fewest courses, then the
+   earliest), so they spread out instead of piling up at the end; every fall
    and spring term up to graduation is topped up to full time.
 
 Every item's `reason` says why it is there and why that term, for example
 "Fills Core: CAS CS 210 (BA in Computer Science); after CAS CS 112 (Fall 2026);
-ran 4 of the last 4 springs (2023–2026) → 93%".
+ran 4 of the last 4 springs (2023–2026) → 93%; term mix: 2nd major course in
+Spring 2027 (aim 2 major, 1 college/HUB, 1 elective or minor, at most 3
+major)". Courses under a timing rule add it too ("timing: first-year writing
+seminar in year 1"), and same-department ordering is named ("lower-level
+courses before upper-level ones in the same department: after CAS CS 112").
+
+## timing.ts — pacing and term mix
+
+Year of study counts from the entry term; summer closes the academic year, so
+entering Fall 2026, Fall 2026 through Summer 2027 are year 1. The final year is
+the year of the target graduation term.
+
+**Timing table** (`DEFAULT_TIMING`, replaceable with `options.timing`). Each
+row matches courses by code, pattern filter or title, can be limited to
+schools, and names the validator issue it raises:
+
+| Rule | Courses | When | Issue |
+|---|---|---|---|
+| first-year writing | CAS WR 111/112/120, any FYW course | year 1 | `FIRST_YEAR_WRITING_LATE` (error) |
+| first-year experience | FY 101 | the first fall | `FIRST_YEAR_EXPERIENCE_NOT_FIRST_FALL` (warning) |
+| second-year writing | CAS WR 150–159 | year 2 | `SECOND_YEAR_WRITING_OFF_YEAR` (warning) |
+| language sequence | World Languages 1xx–2xx (LF, LS, LG, …) | consecutive fall/spring terms | `LANGUAGE_SEQUENCE_GAP` (warning) |
+| capstone | titles with capstone, thesis, senior seminar/project/design/portfolio | final year | `CAPSTONE_BEFORE_FINAL_YEAR` (warning) |
+| level order | same school and department | lower level first | `LEVEL_ORDER` (info) |
+
+Rules whose window is already behind the student (a junior with WR 120 still
+to take) give way rather than block the plan.
+
+**From the Bulletin.** `timingFromBulletin(sets, catalog)` reads requirement
+labels and notes, and course descriptions, for a timing word ("typically",
+"normally", "usually taken in", …) next to a year ("first year", "sophomore
+year", "senior year"). Each hit becomes a `year_window` row raising
+`BULLETIN_TIMING`, quoting the sentence.
+
+**Term mix** (`DEFAULT_MIX`, replaceable with `options.mix`; `bySchool` holds
+per-school rows). Each course counts as major, college/HUB, or elective/minor,
+from what the audit uses it for (courses taken only as prerequisites count as
+what they unlock):
+
+| Courses per term | Major | College/HUB | Elective or minor | Most major |
+|---|---|---|---|---|
+| 3 | 2 | 1 | 0 | 3 |
+| 4 | 2 | 1 | 1 | 3 |
+| 5 (overload) | 3 | 1 | 1 | 3 |
 
 ## validate.ts — schedule checks
 
@@ -276,8 +332,21 @@ term, and `reason`:
 | `TOTAL_CREDITS_UNDER` | error | the plan reaches fewer than 128 credits |
 | `REQUIREMENT_UNPLANNED` | error | a requirement still missing after the plan |
 | `REQUIREMENT_NEEDS_REVIEW` | info | a requirement BUPath cannot read yet |
+| `FIRST_YEAR_WRITING_LATE` | error | the first-year writing seminar after year 1 |
+| `FIRST_YEAR_EXPERIENCE_NOT_FIRST_FALL` | warning | FY 101 outside the first fall |
+| `SECOND_YEAR_WRITING_OFF_YEAR` | warning | WR 15x outside year 2 |
+| `LANGUAGE_SEQUENCE_GAP` | warning | a fall or spring term skipped inside a language sequence |
+| `CAPSTONE_BEFORE_FINAL_YEAR` | warning | a capstone, thesis or senior seminar before the final year |
+| `BULLETIN_TIMING` | warning | a course outside the year its Bulletin text gives |
+| `LEVEL_ORDER` | info | an upper-level course before a lower-level one in its department |
+| `MAJOR_CAP_EXCEEDED` | warning | more than 3 major courses in one term |
+| `TERM_MIX_OFF` | info | a term 3 or more courses away from the usual mix |
 
 ## Open points
+
+- The term mix is one table for every school today; per-school rows (for
+  example Questrom or ENG terms that run heavier in the major) go in
+  `DEFAULT_MIX.bySchool` once the numbers are settled.
 
 - Sharing between two consuming programs is unlimited unless a
   `double_count_cap` policy says otherwise; a school-wide default can be set

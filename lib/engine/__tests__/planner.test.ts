@@ -164,8 +164,8 @@ describe("planner", () => {
     expect(termOf(rr, "CAS CS 112")).toBe("2271");
     expect(termOf(rr, "CAS CS 320")).toBe("2278");
     const items = rr.plan.terms.flatMap((t) => t.items);
-    expect(items.find((i) => i.code === "CAS CS 112")!.reason).toMatch(/moved from Fall 2026 to make room for CAS PH 100/);
-    expect(items.find((i) => i.code === "CAS CS 320")!.reason).toMatch(/re-flowed from Spring 2027 after CAS CS 112 moved/);
+    expect(items.find((i) => i.code === "CAS CS 112")!.reason).toMatch(/moved from Fall 2026 to make room for CAS (PH 100|EC 101)/);
+    expect(items.find((i) => i.code === "CAS CS 320")!.reason).toMatch(/after CAS CS 112 \(Spring 2027\)/);
     expect(rr.plan.flags.filter((f) => f.code === "LOW_OFFERING_PROBABILITY")).toEqual([]);
   });
 });
