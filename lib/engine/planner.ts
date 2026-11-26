@@ -318,9 +318,11 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const candidatesFor = (slot: OpenSlot, allOpen: OpenSlot[]): string[] => {
     const named = slot.namedOptions;
     const gradOk = slot.filters.some((f) => (f.min_number ?? 0) >= 500);
-    const fromFilters = [...new Set(slot.filters.flatMap((f) => codesMatching(f, catalog)))]
-      .sort()
-      .filter((code) => gradOk || catalog.get(code)!.level < 500);
+    const matching = [...new Set(slot.filters.flatMap((f) => codesMatching(f, catalog)))].sort();
+    // 500-level courses are open to undergraduates: a list with too few lower-level courses
+    // (MET's urban affairs offerings are all 500-level) takes them too
+    const lower = matching.filter((code) => catalog.get(code)!.level < 500);
+    const fromFilters = gradOk ? matching : lower.length >= Math.max(1, slot.missingCourses) * 2 ? lower : matching.filter((code) => catalog.get(code)!.level < 600);
     const all = [...new Set([...named, ...fromFilters])].filter(
       (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable) && !hasEquivalent(code) && !catalog.get(code)?.abroadOnly && !programOnly(code),
     );
@@ -364,7 +366,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
         const pickedThisRound: string[] = [];
         for (const slot of open) {
           if (slot.unresolved) {
-            if (round === 0 && !anyCoursePass)
+            // a check on courses counted elsewhere ("one premodern course") adds no course of its own
+            if (round === 0 && !anyCoursePass && !slot.overlap)
               for (let i = 0; i < Math.max(1, slot.missingCourses); i++)
                 placeholders.push({ label: `To confirm with an advisor: ${slot.label}`, credits: cpc, for: { setId: slot.setId, path: slot.path }, graduate });
             continue;
@@ -385,9 +388,16 @@ export function planDegree(input: PlannerInput): PlannerResult {
               needCredits -= cr(p.code);
               conditionPicks.splice(k, 1);
             }
+          // picks under a cap ("at most one from outside the department") stop once it is full
+          const capUsed = new Map<string, number>();
           for (const code of candidatesFor(slot, allOpen)) {
             if (needCourses <= 0 && needCredits <= 0) break;
             if (isTaken(code) || hasEquivalent(code)) continue;
+            const cap = slot.capFor(code);
+            if (cap) {
+              if ((capUsed.get(cap.id) ?? 0) >= cap.room) continue;
+              capUsed.set(cap.id, (capUsed.get(cap.id) ?? 0) + 1);
+            }
             const set = sets.find((s) => s.id === slot.setId)!;
             chosen.set(code, {
               code,
@@ -1229,7 +1239,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
         // later terms first; then earlier ones the prerequisites already allow
         const first = placedAt.get(c)!;
         const order = terms
-          .filter((u) => u.kind === "regular")
+          .filter(stretchable)
           .sort((x, y) => (x.strm > first) !== (y.strm > first) ? (x.strm > first ? -1 : 1) : x.strm > first ? x.strm.localeCompare(y.strm) : y.strm.localeCompare(x.strm));
         for (const t of order) {
           if (need <= 0) break;
@@ -1279,9 +1289,10 @@ export function planDegree(input: PlannerInput): PlannerResult {
     let open = regularUg().filter((t) => countIn(t) < stdCourses(t) && creditsIn(t) + cpc <= stdCredits(t));
     if (!open.length) open = regularUg().filter((t) => countIn(t) < t.maxCourses && creditsIn(t) + cpc <= t.maxCredits);
     if (!open.length) break;
+    // terms up to the target first: a term past it holds only what could not go earlier
     open.sort(
       (x, y) =>
-        mixCounts(x).flexible - mixCounts(y).flexible || countIn(x) - countIn(y) || x.strm.localeCompare(y.strm),
+        Number(x.strm > target) - Number(y.strm > target) || mixCounts(x).flexible - mixCounts(y).flexible || countIn(x) - countIn(y) || x.strm.localeCompare(y.strm),
     );
     const t = open[0];
     addPlaceholder(t, "Free elective", cpc, `Counts toward the ${BU_RULES.totalCredits} credits you need.`);

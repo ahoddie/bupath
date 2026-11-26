@@ -3,7 +3,7 @@
  * the Supabase tables in its migration) to engine types. No file or network
  * access here; `node/load-bupath-data.ts` reads the files.
  */
-import { parseCode } from "./rules";
+import { parseCode, renamedCode } from "./rules";
 import { parseStrm } from "./terms";
 import { LANGUAGE_DEPTS } from "./timing";
 import type {
@@ -228,7 +228,8 @@ export function abroadProgramFromRow(r: AbroadRow): AbroadProgram {
 /** A course listed as its own prerequisite is a parse of a note ("ED 410 section C1 open to…"), not a rule. */
 function withoutSelf(node: RuleNode | null, code: string): RuleNode | null {
   if (!node) return null;
-  if (node.type === "course") return node.course === code ? null : node;
+  // the course itself, under its code or its school's former one (SED ED 412 for WED ED 412)
+  if (node.type === "course") return node.course === code || node.course === renamedCode(code) ? null : node;
   if (!("children" in node) || !Array.isArray(node.children)) return node;
   const kids = node.children.map((c) => withoutSelf(c, code)).filter((c): c is RuleNode => c !== null);
   if (kids.length === node.children.length) return node;

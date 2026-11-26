@@ -55,6 +55,8 @@ export interface TimingMatch {
   filter?: PatternFilter;
   /** Case-insensitive regular expression on the course title. */
   titlePattern?: string;
+  /** Titles that keep a course out of the rule, e.g. culture courses taught "in English translation". */
+  exceptTitle?: string;
 }
 
 export interface TimingRule {
@@ -110,7 +112,7 @@ export const DEFAULT_TIMING: TimingRule[] = [
   {
     id: "language-sequence",
     kind: "consecutive_sequence",
-    match: { filter: { depts: LANGUAGE_DEPTS, min_number: 100, max_number: 299 } },
+    match: { filter: { depts: LANGUAGE_DEPTS, min_number: 100, max_number: 299 }, exceptTitle: "\\bin (english )?translation\\b" },
     issueCode: "LANGUAGE_SEQUENCE_GAP",
     severity: "warning",
     text: "language sequence in consecutive terms with no gaps",
@@ -191,6 +193,7 @@ export const LEVEL_ORDER_RULE = {
 
 export function ruleMatches(rule: TimingRule, code: string, catalog: Catalog): boolean {
   const m = rule.match;
+  if (m.exceptTitle && new RegExp(m.exceptTitle, "i").test(catalog.get(code)?.title ?? "")) return false;
   if (m.codes?.includes(code)) return true;
   if (m.filter && matchesFilter(code, m.filter, catalog)) return true;
   if (m.titlePattern) {

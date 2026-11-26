@@ -4,7 +4,7 @@
  * code, a severity and a reason, like the schedule checks in validate.ts.
  */
 import { regularTermCredits, termCapacity } from "./capacity";
-import { creditsOf, evalPrereq, sameCourse } from "./rules";
+import { creditsOf, evalPrereq, renamedCode, sameCourse } from "./rules";
 import { cgsCalendar, degreeTarget, degreeTerms } from "./cgs";
 import { academicYear, isSummer, parseStrm, termLabel, termRange } from "./terms";
 import { BU_RULES, type AbroadProgram, type Catalog, type CourseRecord, type OfferingHistory, type Plan, type Preferences, type Strm, type Student } from "./types";
@@ -211,7 +211,8 @@ export function validateInput(input: InputCheckInput): InputIssue[] {
   // a course on the student's record ran that term: BU's public class search hides some
   // multi-section courses (CAS CS 111, first-year languages), so it is no evidence against one
   for (const r of dated.filter((x) => x.source === "BU" && counts(x))) {
-    const c = catalog.get(r.code);
+    const renamed = renamedCode(r.code);
+    const c = catalog.get(r.code) ?? (renamed ? catalog.get(renamed) : undefined);
     if (!c) {
       push({ code: "COURSE_NOT_IN_CATALOG", severity: "warning", courses: [r.code], strm: r.strm, reason: `${r.code} is not in the BU Bulletin catalog BUPath has` });
       continue;

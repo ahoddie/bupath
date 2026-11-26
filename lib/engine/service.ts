@@ -10,7 +10,7 @@ import { creditCheck, type CapacityResult } from "./capacity";
 import { courseInfos, type CourseInfo } from "./course-info";
 import type { EngineData } from "./node/engine-data";
 import { planDegree, type PlannerOptions } from "./planner";
-import { buildRequirements, type BuiltRequirements, type ProgramSelection } from "./requirements";
+import { buildRequirements, setsForEntry, type BuiltRequirements, type ProgramSelection } from "./requirements";
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
@@ -74,7 +74,7 @@ function check(req: StudentRequest | undefined): StudentInput {
 function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements } {
   const built = requirementsFor(data, s.selection);
   const prefs: Preferences = { ...s.prefs, abroadTerms: s.prefs.abroadTerms ?? [], mustTake: s.prefs.mustTake ?? [], locked: s.prefs.locked ?? [] };
-  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: built.sets, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built };
+  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: setsForEntry(built.sets, s.entryStrm), accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built };
 }
 
 const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());

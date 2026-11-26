@@ -26,8 +26,17 @@ export function creditsOf(code: string, catalog: Catalog, override?: number): nu
 }
 
 /** True when `taken` counts as `wanted`: same code, or cross-listed either way. */
+/** School prefixes BU renamed: Wheelock courses moved from SED to WED in 2024, with the same department and number. */
+const RENAMED: Record<string, string> = { SED: "WED", WED: "SED" };
+
+/** The same course under the school's other prefix (SED ED 410 for WED ED 410), if the school was renamed. */
+export function renamedCode(code: string): string | null {
+  const m = /^([A-Z]{3}) (.+)$/.exec(code);
+  return m && RENAMED[m[1]] ? `${RENAMED[m[1]]} ${m[2]}` : null;
+}
+
 export function sameCourse(wanted: string, taken: string, catalog: Catalog): boolean {
-  if (wanted === taken) return true;
+  if (wanted === taken || renamedCode(wanted) === taken) return true;
   const a = catalog.get(wanted);
   if (a?.crossListings.includes(taken)) return true;
   const b = catalog.get(taken);

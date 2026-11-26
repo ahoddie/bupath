@@ -376,6 +376,24 @@ function checkCaps(
 ) {
   const kids = childrenOf(node);
   const inScope = intended.filter((x) => x.path === path || x.path.startsWith(`${path}.`));
+  // a course listed under two caps ("other advanced language" and "second literature course")
+  // counts under whichever has room: report a cap only when no split of the courses fits
+  const caps = kids.map((ch, i) => ({ ch, i })).filter((k) => k.ch.type === "max_from");
+  const free = (code: string) => kids.some((ch) => ch.type !== "max_from" && ch.type !== "exclusion" && leafMatches(ch, code, catalog));
+  const needCap = [...new Set(inScope.map((x) => x.code))].filter((c) => !free(c) && caps.some((k) => leafMatches(k.ch, c, catalog))).sort();
+  const weight = (k: { ch: RuleNode }, c: string) => (k.ch.type === "max_from" && k.ch.unit === "credit" ? creditsOf(c, catalog) : 1);
+  const fits = (idx: number, used: number[]): boolean => {
+    if (idx === needCap.length) return true;
+    const c = needCap[idx];
+    return caps.some((k, j) => {
+      if (!leafMatches(k.ch, c, catalog) || k.ch.type !== "max_from" || used[j] + weight(k, c) > k.ch.max) return false;
+      used[j] += weight(k, c);
+      const ok = fits(idx + 1, used);
+      used[j] -= weight(k, c);
+      return ok;
+    });
+  };
+  const splitFits = caps.length > 1 && needCap.length <= 12 && fits(0, caps.map(() => 0));
   kids.forEach((ch, i) => {
     const childPath = `${path}.${i}`;
     if (ch.type === "exclusion") {
@@ -394,7 +412,7 @@ function checkCaps(
     if (ch.type === "max_from") {
       const capped = [...new Set(inScope.filter((x) => leafMatches(ch, x.code, catalog)).map((x) => x.code))].sort();
       const value = ch.unit === "credit" ? capped.reduce((s, c) => s + creditsOf(c, catalog), 0) : capped.length;
-      if (value > ch.max)
+      if (value > ch.max && !splitFits)
         issues.push({
           code: "MAX_FROM_EXCEEDED",
           severity: "error",

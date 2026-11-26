@@ -175,6 +175,8 @@ export interface OpenSlot {
   overlap: boolean;
   /** Whether a course qualifies for this slot (applies exclusions). */
   accepts: (code: string) => boolean;
+  /** The cap ("at most one from outside MO") a course would count under, with the room left in it. */
+  capFor: (code: string) => { id: string; room: number } | null;
 }
 
 export interface Assignment {
@@ -296,6 +298,10 @@ export function isOverlapNode(node: RuleNode, path: string): boolean {
   return OVERLAP_LABEL.test(node.label ?? "");
 }
 
+/** Tie-break between slots a course fits equally: a named list beats a pattern, a pattern beats "any course". */
+const narrowness = (s: Slot): number =>
+  s.leaves.every((l) => l.kind === "course") ? 0.5 : s.leaves.some((l) => l.kind === "pattern" && l.filter.any_course) ? 0 : 0.25;
+
 type Tpl =
   | { kind: "slot"; slot: Slot }
   | { kind: "all"; node: RuleNode; path: string; children: Tpl[] }
@@ -346,7 +352,8 @@ function compile(tree: RuleNode, cpc: number): Compiled {
       units: Math.max(0, units),
       credits,
       single,
-      unresolved: resolved.length === 0 && scopeGates.length === 0,
+      // free-text options stay unresolved even under a cap like "at most three below 200"
+      unresolved: resolved.length === 0 && (leaves.length > 0 || scopeGates.length === 0),
       hasUnresolvedOption: resolved.length < leaves.length,
       gates: single ? [] : scopeGates,
       group,
@@ -617,8 +624,9 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
     const reward = -(1000 * c.credits + 100) - 10 * checks.filter((s) => slotAccepts(s, c.code, catalog) === "direct").length;
     const gatesUsed = new Set<string>();
     for (const { s, how } of targets) {
-      // a slot that names the course comes first, so a broader slot it also fits stays open for another course
-      if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward - (s.single ? 0.5 : 0)) });
+      // a slot that names the course comes first, then other patterns, and "any course" electives last,
+      // so a broader slot it also fits stays open for another course
+      if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward - narrowness(s)) });
       else if (how && !gatesUsed.has(how.id)) {
         gatesUsed.add(how.id);
         ensureGate(how);
@@ -1011,6 +1019,13 @@ export function audit(input: AuditInput): AuditResult {
         unresolved: s.unresolved,
         overlap: !!s.overlap,
         accepts: (code) => slotAccepts(s, code, catalog) !== null,
+        capFor: (code) => {
+          const g = slotAccepts(s, code, catalog);
+          if (!g || g === "direct") return null;
+          let used = 0;
+          for (const f of sol.fills.values()) for (const key of f.keys) if (leafMatch(byKey.get(key)!.code, g.leaves, catalog)) used += 1;
+          return { id: g.id, room: Math.max(0, g.maxCourses - used) };
+        },
       });
     }
 
