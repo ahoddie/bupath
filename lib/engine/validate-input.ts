@@ -208,7 +208,8 @@ export function validateInput(input: InputCheckInput): InputIssue[] {
     }
 
   // ---------------------------------------------------------------- catalog and offerings
-  const oh = input.offeringHistory;
+  // a course on the student's record ran that term: BU's public class search hides some
+  // multi-section courses (CAS CS 111, first-year languages), so it is no evidence against one
   for (const r of dated.filter((x) => x.source === "BU" && counts(x))) {
     const c = catalog.get(r.code);
     if (!c) {
@@ -219,18 +220,6 @@ export function validateInput(input: InputCheckInput): InputIssue[] {
     // a year before the first listed one may just be a Bulletin BUPath has not read
     if (c.catalogYears.length && !c.catalogYears.includes(ay) && [...c.catalogYears].sort()[0] < ay)
       push({ code: "COURSE_NOT_IN_CATALOG_YEAR", severity: "info", courses: [r.code], strm: r.strm, reason: `${r.code} is not in the ${ay} Bulletin (it is listed in ${c.catalogYears.join(", ")})` });
-    if (oh) {
-      const term = oh.terms.find((t) => t.strm === r.strm && t.complete);
-      const ran = (oh.byCourse.get(r.code) ?? []).concat(...c.crossListings.map((x) => oh.byCourse.get(x) ?? []));
-      if (term && !ran.some((x) => x.strm === r.strm))
-        push({ code: "NOT_OFFERED_THAT_TERM", severity: "warning", courses: [r.code], strm: r.strm, reason: `The ${termLabel(r.strm)} schedule has no section of ${r.code}` });
-      else if (!term) {
-        const season = parseStrm(r.strm).season;
-        const seen = oh.terms.filter((t) => t.complete && t.season === season);
-        if (seen.length >= 3 && ran.length >= 2 && !ran.some((x) => parseStrm(x.strm).season === season))
-          push({ code: "NOT_OFFERED_THAT_TERM", severity: "info", courses: [r.code], strm: r.strm, reason: `${r.code} has not run in a ${season} term in the ${seen.length} ${season} schedules BUPath has` });
-      }
-    }
   }
 
   // ---------------------------------------------------------------- prerequisites

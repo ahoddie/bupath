@@ -353,11 +353,14 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
     sets.push(set);
     sources.push({ setId: set.id, name: set.name, layer: set.layer, requestedYear: year, catalogYear, sourceUrl: set.sourceUrl, reason });
   };
+  // a program's "Hub elective" or "University Policy" row points at a layer the student already has:
+  // that layer plans those courses, so the program keeps only its own requirements
+  const isSetRef = (n: RuleNode) => n.type === "pattern" && ("requirement_set" in n.filter || "program_id" in n.filter);
   const fromProgram = (f: ProgramFile, layer: RequirementSet["layer"]): RequirementSet => ({
     id: `${f.program_id}@${f.catalog_year}`,
     layer,
     name: f.name,
-    tree: f.rule_tree!,
+    tree: stripReferences(f.rule_tree!, isSetRef) ?? { type: "all_of", children: [] },
     policies: policiesFrom(f.policies, f.bulletin_url),
     sourceUrl: f.bulletin_url ?? undefined,
   });

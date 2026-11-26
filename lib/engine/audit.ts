@@ -171,6 +171,8 @@ export interface OpenSlot {
   missingCourses: number;
   missingCredits: number;
   unresolved: boolean;
+  /** A condition on courses counted elsewhere in the set ("three of these at the 300 level"), not extra courses. */
+  overlap: boolean;
   /** Whether a course qualifies for this slot (applies exclusions). */
   accepts: (code: string) => boolean;
 }
@@ -288,7 +290,8 @@ interface Slot {
 const OVERLAP_LABEL =
   /^(at least|no fewer than)\b|\b(of which|of these|of those|of the [\w-]+( [\w-]+)? (courses|electives))\b.*\bmust\b|^the remaining .*\bmust\b|\bmust (be|have|include) (a|an|at|in|numbered)\b/i;
 export function isOverlapNode(node: RuleNode, path: string): boolean {
-  if (node.overlap !== undefined) return node.overlap;
+  const flag = node.overlap ?? node.overlay;
+  if (flag !== undefined) return flag;
   if (path === "0" || node.type === "course") return false;
   return OVERLAP_LABEL.test(node.label ?? "");
 }
@@ -690,8 +693,13 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
   let missingCredits = 0;
   let missingCourses = 0;
   let unresolvedCredits = 0;
+  // an open slot naming only a course this set already uses elsewhere has nothing left to take:
+  // between equal options, one that names a fresh course comes first
+  const inPool = new Set(pool.map((c) => c.code));
+  let stuck = 0;
   for (const s of alt.slots) {
     const m = slotMissing(s, fills.get(s.id)!, cpc, catalog);
+    if (m.courses > 0 && s.leaves.length > 0 && s.leaves.every((l) => l.kind === "course" && inPool.has(l.code))) stuck += 50;
     if ((s.unresolved && m.courses > 0) || (m.courses > 0 && s.hasUnresolvedOption)) {
       unresolvedCredits += m.credits;
     } else {
@@ -699,7 +707,7 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
       missingCourses += m.courses;
     }
   }
-  return { alt, fills, missingCredits, unresolvedCredits, missingCourses, cost };
+  return { alt, fills, missingCredits, unresolvedCredits, missingCourses, cost: cost + stuck };
 }
 
 function better(a: SetSolution, b: SetSolution): boolean {
@@ -1001,6 +1009,7 @@ export function audit(input: AuditInput): AuditResult {
         missingCourses: m.courses,
         missingCredits: m.credits,
         unresolved: s.unresolved,
+        overlap: !!s.overlap,
         accepts: (code) => slotAccepts(s, code, catalog) !== null,
       });
     }

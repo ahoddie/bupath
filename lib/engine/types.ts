@@ -44,6 +44,8 @@ interface NodeBase {
   note?: string | null;
   /** A condition on courses counted elsewhere in the program ("at least three must be 300+"), not extra courses. Read from the label when absent. */
   overlap?: boolean;
+  /** The same condition as `overlap`, as the hand-entered program files spell it. */
+  overlay?: boolean;
   source_url?: string | null;
 }
 

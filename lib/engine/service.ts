@@ -79,6 +79,10 @@ function studentOf(data: EngineData, s: StudentInput): { student: Student; built
 
 const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
 
+/** First term BUPath fills: the one after now, or after the last term the transcript already has courses in. */
+const firstOpenTerm = (req: { now?: Strm }, student: Student): Strm =>
+  student.history.reduce((s, r) => (r.strm && r.strm >= s && r.status !== "withdrawn" ? nextTerm(r.strm, student.prefs.summer) : s), nextTerm(nowOf(req), student.prefs.summer));
+
 /** Timing rows: the defaults plus Bulletin wording (course descriptions are read once per catalog). */
 const timingOf = (data: EngineData, student: Student) => [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, data.catalog)];
 
@@ -191,7 +195,7 @@ export function runAudit(data: EngineData, req: StudentRequest & { plan?: Plan }
 export function runCreditCheck(data: EngineData, req: StudentRequest): CapacityResult {
   const s = check(req);
   const { student } = studentOf(data, s);
-  return creditCheck({ catalog: data.catalog, student, startStrm: nextTerm(nowOf(req), student.prefs.summer), abroadPrograms: data.abroadPrograms });
+  return creditCheck({ catalog: data.catalog, student, startStrm: firstOpenTerm(req, student), abroadPrograms: data.abroadPrograms });
 }
 
 export function runPlan(
@@ -201,7 +205,7 @@ export function runPlan(
   const s = check(req);
   const { student, built } = studentOf(data, s);
   const timing = timingOf(data, student);
-  const startStrm = req.startStrm ?? nextTerm(nowOf(req), student.prefs.summer);
+  const startStrm = req.startStrm ?? firstOpenTerm(req, student);
   const r = planDegree({ catalog: data.catalog, student, startStrm, offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { ...req.options, timing } });
   const issues = validatePlan({ catalog: data.catalog, student, plan: r.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, auditResult: r.audit, timing });
   // titles and Hub units for every course the plan page shows, so it paints them on arrival
@@ -264,7 +268,7 @@ export function hubAlternatives(data: EngineData, req: StudentRequest & { plan: 
   const inSchool = (prefix: string) => ids.some((id) => id.startsWith(prefix));
   // courses open to this student: program-only prefixes (Core, Kilachand, CGS, MET, Questrom, ROTC) need that program
   const closed = (code: string) =>
-    /^(CAS CC|OTP) /.test(code) || (/^KHC /.test(code) && !inSchool("khc")) || (/^CGS /.test(code) && !student.cgs) ||
+    /^OTP /.test(code) || (/^CAS CC /.test(code) && !inSchool("cas-minor-the-core-curriculum")) || (/^KHC /.test(code) && !inSchool("khc")) || (/^CGS /.test(code) && !student.cgs) ||
     (/^MET /.test(code) && !inSchool("met")) || (/^QST /.test(code) && !inSchool("questrom"));
   // the level fits the year: 100–200 in year 1, up to 300 in year 2, anything below graduate level after
   const ay = (t: Strm) => Number(t.slice(1, 3)) - (t.endsWith("8") ? 0 : 1);

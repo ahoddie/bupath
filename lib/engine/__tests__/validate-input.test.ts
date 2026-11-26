@@ -128,20 +128,15 @@ describe("validateInput", () => {
       expect(issues.find((i) => i.code === "COURSE_NOT_IN_CATALOG_YEAR")!.reason).toMatch(/not in the 2024-2025 Bulletin \(it is listed in 2023-2024, 2026-2027\)/);
     });
 
-    it("flags a course that did not run that term", () => {
+    it("trusts the record over the public class search", () => {
       const terms = ["2238", "2241", "2248", "2251", "2258", "2261"].map((strm) => ({ ...parseStrm(strm), complete: true }));
       const oh: OfferingHistory = {
         terms,
-        byCourse: new Map([["CAS CS 111", terms.map((t) => ({ course: "CAS CS 111", strm: t.strm, sectionCount: 2 }))], ["CAS CS 112", [{ course: "CAS CS 112", strm: "2241", sectionCount: 1 }, { course: "CAS CS 112", strm: "2251", sectionCount: 1 }]]]),
+        byCourse: new Map([["CAS CS 112", [{ course: "CAS CS 112", strm: "2241", sectionCount: 1 }]]]),
         currentCatalogYear: "2026-2027",
       };
       const h = [done("CAS CS 111", "2248"), done("CAS CS 112", "2258")];
-      const n = only("NOT_OFFERED_THAT_TERM", { student: student(h), offeringHistory: oh });
-      expect(n[0]).toMatchObject({ severity: "warning", strm: "2258" });
-      expect(n[0].reason).toBe("The Fall 2025 schedule has no section of CAS CS 112");
-      // a term the schedule does not cover falls back to the season pattern
-      const later = [done("CAS CS 111", "2248"), done("CAS CS 112", "2268", { status: "in_progress" })];
-      expect(only("NOT_OFFERED_THAT_TERM", { student: student(later), offeringHistory: oh, now: "2268" })[0].severity).toBe("info");
+      expect(only("NOT_OFFERED_THAT_TERM", { student: student(h), offeringHistory: oh })).toEqual([]);
     });
   });
 
