@@ -3,7 +3,7 @@ import { planDegree, type OfferingLookup } from "../planner";
 import { validatePlan } from "../validate";
 import { parseStrm } from "../terms";
 import type { AbroadProgram, CourseRecord, RequirementSet, Student } from "../types";
-import { c, done, miniCatalog, miniHub, miniMajor, prefs } from "./fixtures";
+import { c, catalogOf, course, done, miniCatalog, miniHub, miniMajor, prefs } from "./fixtures";
 
 const cat = miniCatalog();
 
@@ -56,7 +56,7 @@ describe("planner", () => {
   it("gives every placement a reason", () => {
     for (const t of r.plan.terms) for (const i of t.items) expect(i.reason.length).toBeGreaterThan(5);
     const t210 = r.plan.terms.flatMap((t) => t.items).find((i) => i.code === "CAS CS 210")!;
-    expect(t210.reason).toMatch(/Fills Core.*after CAS CS 112/);
+    expect(t210.reason).toBe("Comes after CAS CS 112.");
   });
 
   it("is deterministic", () => {
@@ -164,8 +164,32 @@ describe("planner", () => {
     expect(termOf(rr, "CAS CS 112")).toBe("2271");
     expect(termOf(rr, "CAS CS 320")).toBe("2278");
     const items = rr.plan.terms.flatMap((t) => t.items);
-    expect(items.find((i) => i.code === "CAS CS 112")!.reason).toMatch(/moved from Fall 2026 to make room for CAS (PH 100|EC 101)/);
-    expect(items.find((i) => i.code === "CAS CS 320")!.reason).toMatch(/after CAS CS 112 \(Spring 2027\)/);
+    expect(items.find((i) => i.code === "CAS CS 112")!.reason).toBe("You picked this course.");
+    expect(items.find((i) => i.code === "CAS CS 320")!.reason).toBe("You picked this course. Comes after CAS CS 112.");
     expect(rr.plan.flags.filter((f) => f.code === "LOW_OFFERING_PROBABILITY")).toEqual([]);
+  });
+
+  it("auto-picks only courses that run at least half the time", () => {
+    // CS 411 runs 20% of the time in the test table, and other CS 300+ courses can fill the electives
+    expect(termOf(r, "CAS CS 411")).toBeUndefined();
+  });
+
+  it("plans a course once, not again under a lettered code with the same title", () => {
+    const base = miniCatalog();
+    const cat2 = catalogOf([
+      ...[...base.values()].map((x) => (x.code === "CAS CS 411" ? { ...x, title: "Software Engineering" } : x)),
+      course("CAS CS 411E", { title: "Software Engineering", prerequisites: c("CAS CS 112") }),
+    ]);
+    const off: OfferingLookup = (code, strm) => offering(code === "CAS CS 411" || code === "CAS CS 411E" ? "CAS CS 210" : code, strm);
+    const rr = planDegree({ catalog: cat2, student: student({ mustTake: ["CAS CS 411"] }), startStrm: "2268", offering: off });
+    expect(termOf(rr, "CAS CS 411")).toBeDefined();
+    expect(termOf(rr, "CAS CS 411E")).toBeUndefined();
+  });
+
+  it("leaves abroad-only courses out of auto-picks", () => {
+    const base = miniCatalog();
+    const cat2 = catalogOf([...base.values(), course("CAS CS 361E", { abroadOnly: true })]);
+    const rr = planDegree({ catalog: cat2, student: student(), startStrm: "2268", offering });
+    expect(termOf(rr, "CAS CS 361E")).toBeUndefined();
   });
 });

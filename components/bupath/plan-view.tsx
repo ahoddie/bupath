@@ -167,7 +167,7 @@ export function PlanView() {
     const cr = itemCredits(items) + historyCredits(hist);
     const regular = t.kind !== "summer" && !t.strm.endsWith("5") && !t.strm.endsWith("6");
     const tIssues = termIssues(plan.issues, t.strm);
-    const own = tIssues.filter((i) => !i.courses.length || i.code === "TERM_UNDER_FULL_TIME" || i.code === "TERM_OVERLOAD" || i.code === "MAJOR_CAP_EXCEEDED" || i.code === "TERM_MIX_OFF");
+    const own = tIssues.filter((i) => !i.courses.length || i.code === "TERM_UNDER_FULL_TIME" || i.code === "TERM_OVERLOAD");
     const load = regular && p ? (cr > 18 ? "heavy" : cr < 12 && cr > 0 ? "light" : null) : null;
     const w = worst(tIssues);
     const abroad = p?.kind === "abroad";
@@ -378,7 +378,7 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
       <div className="h2">{title}</div>
       <div className="sm mu">{item.credits} credits · {termText}{item.probability != null && !Number.isNaN(item.probability) ? ` · ${pct(item.probability)} chance BU offers it then` : ""}</div>
       {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
-      <h5>Why it’s here</h5>
+      <h5>Justification</h5>
       <p className="sm">{item.movedFrom ? `You moved this from ${item.movedFrom === RAIL ? "To place" : termLabel(item.movedFrom)}. ` : ""}{item.reason}</p>
       <CountsToward plan={plan} code={item.code} fallback={item.for} />
       {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}

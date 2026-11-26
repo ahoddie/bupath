@@ -75,6 +75,28 @@ export interface SectionRow {
   class_capacity?: number | null;
   enrollment_total?: number | null;
   enrollment_status?: string | null;
+  campus_location?: string | null;
+}
+
+/** Campuses in the U.S.; every other campus_location is a study-abroad site. */
+const US_CAMPUS = /^(Charles River|Medical Campus|Extension - USA|Online|Woods Hole|Tanglewood|North Campus|Reformatory|.* - SSW)$/;
+
+/**
+ * Courses BU runs only abroad: at least one section at a site abroad, and no
+ * U.S. section anyone enrolled in (abroad courses often carry an empty
+ * 999-seat Boston listing).
+ */
+export function abroadOnlyCourses(sections: SectionRow[]): Set<string> {
+  const abroad = new Set<string>();
+  const home = new Set<string>();
+  for (const s of sections) {
+    const loc = s.campus_location;
+    if (!loc) continue;
+    if (!US_CAMPUS.test(loc)) abroad.add(s.course_code);
+    else if ((s.enrollment_total ?? 0) > 0) home.add(s.course_code);
+  }
+  for (const c of home) abroad.delete(c);
+  return abroad;
 }
 
 /** A row of `terms` / `data/schedule/terms.json`. */

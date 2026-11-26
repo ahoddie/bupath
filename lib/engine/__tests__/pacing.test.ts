@@ -128,24 +128,24 @@ describe("planner pacing", () => {
   it("puts the first-year writing seminar in year 1 and FY 101 in the first fall", () => {
     expect(year(at("CAS WR 120")!.strm)).toBe(1);
     expect(at("CAS FY 101")!.strm).toBe("2268");
-    expect(at("CAS WR 120")!.reason).toMatch(/timing: first-year writing seminar in year 1/);
-    expect(at("CAS FY 101")!.reason).toMatch(/timing: first-year experience course in the first fall/);
+    expect(at("CAS WR 120")!.reason).toMatch(/^Writing seminars belong in your first year\.$/);
+    expect(at("CAS FY 101")!.reason).toMatch(/This runs in your first fall\.$/);
   });
 
   it("puts WR 15x in year 2", () => {
     expect(year(at("CAS WR 150")!.strm)).toBe(2);
-    expect(at("CAS WR 150")!.reason).toMatch(/second-year writing course/);
+    expect(at("CAS WR 150")!.reason).toMatch(/^Second-year writing belongs in year 2\.$/);
   });
 
   it("runs the language sequence in consecutive terms", () => {
     const terms = ["CAS LF 111", "CAS LF 112", "CAS LF 211", "CAS LF 212"].map((x) => at(x)!.strm);
     expect(terms).toEqual(["2268", "2271", "2278", "2281"]);
-    expect(at("CAS LF 211")!.reason).toMatch(/language sequence in consecutive terms/);
+    expect(at("CAS LF 211")!.reason).toMatch(/^Keeps your language courses back to back\.$/);
   });
 
   it("puts the capstone in the final year", () => {
     expect(year(at("CAS CS 495")!.strm)).toBe(4);
-    expect(at("CAS CS 495")!.reason).toMatch(/capstone, thesis or senior seminar in the final year/);
+    expect(at("CAS CS 495")!.reason).toMatch(/^Capstones come in your final year\.$/);
   });
 
   it("keeps lower-level courses before upper-level ones in the same department", () => {
@@ -171,14 +171,18 @@ describe("planner pacing", () => {
     expect(years.size).toBeGreaterThanOrEqual(2);
   });
 
-  it("explains every placement with its timing or mix rule", () => {
+  it("explains every placement in one or two short sentences", () => {
     for (const t of r.plan.terms.filter((x) => x.kind === "regular"))
-      for (const i of t.items) expect(i.reason).toMatch(/timing:|term mix:/);
+      for (const i of t.items) {
+        expect(i.reason).toMatch(/^[A-Z].*\.$/);
+        expect(i.reason).not.toMatch(/;|term mix|timing:/);
+        expect(i.reason.length).toBeLessThanOrEqual(90);
+      }
   });
 
   it("passes its own pacing checks", () => {
     const issues = validatePlan({ catalog: cat, student: firstYear(), plan: r.plan, offering, auditResult: r.audit });
-    const pacing: IssueCode[] = ["FIRST_YEAR_WRITING_LATE", "FIRST_YEAR_EXPERIENCE_NOT_FIRST_FALL", "SECOND_YEAR_WRITING_OFF_YEAR", "LANGUAGE_SEQUENCE_GAP", "CAPSTONE_BEFORE_FINAL_YEAR", "LEVEL_ORDER", "MAJOR_CAP_EXCEEDED"];
+    const pacing: IssueCode[] = ["FIRST_YEAR_WRITING_LATE", "FIRST_YEAR_EXPERIENCE_NOT_FIRST_FALL", "SECOND_YEAR_WRITING_OFF_YEAR", "LANGUAGE_SEQUENCE_GAP", "CAPSTONE_BEFORE_FINAL_YEAR", "LEVEL_ORDER"];
     expect(issues.filter((i) => pacing.includes(i.code))).toEqual([]);
     expect(issues.filter((i) => i.severity === "error")).toEqual([]);
   });
@@ -252,11 +256,11 @@ describe("validator pacing checks", () => {
     expect(l).toMatchObject({ severity: "info", courses: ["CAS PH 250", "CAS PH 150"] });
   });
 
-  it("flags too many major courses in a term and a term far from the mix", () => {
+  it("leaves term mix to the planner and raises no issue for it", () => {
     const p = plan([term("2268", ["CAS CS 111", "CAS CS 131", "CAS CS 320", "CAS CS 411"].map((x) => item(x, { for: forMajor })))]);
     const issues = run(p);
-    expect(issues.find((i) => i.code === "MAJOR_CAP_EXCEEDED")!.reason).toMatch(/4 major courses; the usual cap is 3/);
-    expect(issues.find((i) => i.code === "TERM_MIX_OFF")!.reason).toMatch(/a typical term is 2 major, 1 college\/HUB, 1 elective or minor/);
+    expect(issues.map((i) => i.code as string)).not.toContain("MAJOR_CAP_EXCEEDED");
+    expect(issues.map((i) => i.code as string)).not.toContain("TERM_MIX_OFF");
   });
 
   it("flags courses outside a year the Bulletin states", () => {

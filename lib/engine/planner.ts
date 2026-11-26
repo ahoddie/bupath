@@ -22,16 +22,14 @@
 import { codesMatching } from "./catalog-index";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
-import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode } from "./rules";
+import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
 import { isSummer, nextTerm, parseStrm, targetGraduationStrm, termLabel, termRange } from "./terms";
 import {
   DEFAULT_MIX,
   DEFAULT_TIMING,
-  describeMix,
   finalYear,
   firstFall,
   homeSchoolOf,
-  LEVEL_ORDER_RULE,
   mixDistance,
   mixFor,
   nextRegularTerm,
@@ -58,6 +56,9 @@ import type {
   TermKind,
 } from "./types";
 import { BU_RULES } from "./types";
+
+/** A course the planner picks for the student (not one a requirement names alone) runs at least this often. */
+const AUTO_PICK_MIN = 0.5;
 
 export type OfferingLookup = (code: string, strm: Strm) => OfferingPrediction;
 
@@ -95,6 +96,8 @@ interface Work {
   /** 0 must-take, 1 major/college, 2 minor, 3 special, 4 HUB, 5 prerequisite-only */
   rank: number;
   why: string;
+  /** For prerequisites: the course this one leads into. */
+  leadsTo?: string;
   graduate: boolean;
 }
 
@@ -179,7 +182,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
       terms.push(t);
       terms.sort((a, b) => a.strm.localeCompare(b.strm));
     }
-    t.items.push({ code: l.code, credits: cr(l.code), locked: true, for: [], probability: offering(l.code, l.strm).probability, reason: `Locked in ${termLabel(l.strm)} by you` });
+    t.items.push({ code: l.code, credits: cr(l.code), locked: true, for: [], probability: offering(l.code, l.strm).probability, reason: "You set this term." });
     placedAt.set(l.code, l.strm);
     lockedCodes.add(l.code);
   }
@@ -187,6 +190,16 @@ export function planDegree(input: PlannerInput): PlannerResult {
   // ------------------------------------------------------------ 1. choose courses
   const chosen = new Map<string, Work>();
   const isTaken = (code: string) => historyCodes.has(code) || chosen.has(code) || lockedCodes.has(code);
+  // the same course under another code: a cross-listing, or a lettered variant (CS 411E) with the same title
+  const baseOf = (code: string) => code.replace(/(\d)[A-Z]$/, "$1");
+  const sameAs = (a: string, b: string) => {
+    if (sameCourse(a, b, catalog)) return true;
+    if (baseOf(a) !== baseOf(b)) return false;
+    const ta = catalog.get(a)?.title, tb = catalog.get(b)?.title;
+    return !!ta && ta === tb;
+  };
+  const hasEquivalent = (code: string) =>
+    [...historyCodes, ...chosen.keys(), ...lockedCodes].some((o) => o !== code && sameAs(code, o));
 
   const planSoFar = (): Plan => ({
     terms: [
@@ -239,12 +252,16 @@ export function planDegree(input: PlannerInput): PlannerResult {
     const fromFilters = [...new Set(slot.filters.flatMap((f) => codesMatching(f, catalog)))]
       .sort()
       .filter((code) => gradOk || catalog.get(code)!.level < 500);
-    const cands = [...new Set([...named, ...fromFilters])].filter(
-      (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable),
+    const all = [...new Set([...named, ...fromFilters])].filter(
+      (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable) && !hasEquivalent(code) && !catalog.get(code)?.abroadOnly,
     );
+    // a course picked for the student runs at least half the time; a slot with too few such courses keeps them all
+    const likely = all.filter((code) => bestProb(code) >= AUTO_PICK_MIN);
+    const cands = likely.length >= Math.max(1, slot.missingCourses) ? likely : all;
     const score = (code: string) => {
       const others = allOpen.filter((o) => o !== slot && !o.unresolved && o.accepts(code)).length;
-      return others * 10 + bestProb(code) * 5 - prereqGap(code) * 3 - (catalog.get(code)?.level ?? 100) / 200;
+      const variant = baseOf(code) !== code ? 2 : 0;
+      return others * 10 + bestProb(code) * 5 - prereqGap(code) * 3 - (catalog.get(code)?.level ?? 100) / 200 - variant;
     };
     const scored = cands.map((code) => ({ code, s: score(code) }));
     scored.sort((a, b) => b.s - a.s || a.code.localeCompare(b.code));
@@ -272,7 +289,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
           let needCredits = slot.missingCredits;
           for (const code of candidatesFor(slot, allOpen)) {
             if (needCourses <= 0 && needCredits <= 0) break;
-            if (isTaken(code)) continue;
+            if (isTaken(code) || hasEquivalent(code)) continue;
             const set = sets.find((s) => s.id === slot.setId)!;
             chosen.set(code, {
               code,
@@ -318,8 +335,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
           continue;
         }
         for (const p of need) {
-          if (isTaken(p)) continue;
-          chosen.set(p, { code: p, credits: cr(p), for: [], rank: 5, why: `${kind === "prerequisite" ? "Prerequisite" : "Corequisite"} for ${w.code}`, graduate: w.graduate });
+          if (isTaken(p) || hasEquivalent(p)) continue;
+          chosen.set(p, { code: p, credits: cr(p), for: [], rank: 5, why: `${kind === "prerequisite" ? "Prerequisite" : "Corequisite"} for ${w.code}`, leadsTo: w.code, graduate: w.graduate });
           added += 1;
         }
       }
@@ -383,7 +400,6 @@ export function planDegree(input: PlannerInput): PlannerResult {
     };
     for (const code of [...codesChosen, ...lockedCodes]) catOf.set(code, resolve(code));
   }
-  const CAT_WORD: Record<MixCategory, string> = { major: "major", requirement: "college or HUB", flexible: "elective or minor" };
   const itemCat = (i: PlanItem): MixCategory => {
     if (i.code) return catOf.get(i.code) ?? "flexible";
     const l = i.for[0] ? layerOf.get(i.for[0].setId) : undefined;
@@ -437,10 +453,6 @@ export function planDegree(input: PlannerInput): PlannerResult {
       }
     }
     return true;
-  };
-  const timingNote = (code: string) => {
-    const rs = rulesOf(code);
-    return rs.length ? `; timing: ${rs.map((r) => r.text).join("; ")}` : "";
   };
 
   // ---- chain slack: a course with h dependents in a chain needs h regular terms after it
@@ -550,22 +562,36 @@ export function planDegree(input: PlannerInput): PlannerResult {
     t.items = t.items.filter((i) => i.code !== code);
     placedAt.delete(code);
   };
-  const ordinal = (n: number) => ["", "1st", "2nd", "3rd", "4th", "5th", "6th"][n] ?? `${n}th`;
-  const mixNote = (code: string, t: TermSlot) => {
-    if (t.kind === "summer" || t.kind === "graduate" || t.kind === "abroad") return "";
-    const cat = catOf.get(code) ?? "flexible";
-    const n = mixCounts(t)[cat];
-    return `; term mix: ${ordinal(n)} ${CAT_WORD[cat]} course in ${termLabel(t.strm)} (aim ${describeMix(mix)}, at most ${mix.maxMajor} major)`;
+  // one short sentence on why the course sits in this term ("Counts toward" already lists the requirements)
+  const list = (xs: string[]) => (xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, 2).join(", ")} and others`);
+  const timingSay = (r: TimingRule): string => {
+    switch (r.id) {
+      case "first-year-writing": return "Writing seminars belong in your first year.";
+      case "first-year-experience": return "This runs in your first fall.";
+      case "second-year-writing": return "Second-year writing belongs in year 2.";
+      case "language-sequence": return "Keeps your language courses back to back.";
+      case "capstone": return "Capstones come in your final year.";
+      default: return r.minYear ? `The Bulletin places it in year ${r.minYear}.` : "Follows the Bulletin's timing.";
+    }
   };
-  const levelNote = (code: string, t: TermSlot) => {
-    const lower = sameDeptPlaced(code).filter((o) => sameDeptLowerFirst(o, code) && placedAt.get(o)! < t.strm);
-    return lower.length ? `; ${LEVEL_ORDER_RULE.text}: after ${lower.sort().join(", ")}` : "";
+  const patternSay = (pred: OfferingPrediction, t: TermSlot): string => {
+    const season = parseStrm(t.strm).season;
+    if (pred.pattern === "fall_only" && season === "fall") return "BU offers it in the fall.";
+    if (pred.pattern === "spring_only" && season === "spring") return "BU offers it in the spring.";
+    if (pred.pattern === "summer_only" && season.startsWith("summer")) return "BU offers it in the summer.";
+    return t.kind === "summer" ? "Fits well in a summer term." : "Fits well in this term.";
   };
   const describe = (code: string, t: TermSlot, pred: OfferingPrediction) => {
     const w = chosen.get(code)!;
-    const ds = deps.get(code)!.filter((d) => placedAt.has(d));
-    const after = ds.length ? `; after ${ds.map((d) => `${d} (${termLabel(placedAt.get(d)!)})`).join(", ")}` : "";
-    return `${w.why}${after}; ${pred.reason}${timingNote(code)}${levelNote(code, t)}`;
+    const after = deps.get(code)!.filter((d) => placedAt.has(d)).sort();
+    const picked = w.rank === 0 && !w.for.length ? "You picked this course. " : "";
+    if (pred.probability < threshold) return `${picked}BU rarely runs it this term, so check the schedule before registering.`;
+    const rs = rulesOf(code);
+    if (rs.length) return `${picked}${timingSay(rs[0])}`;
+    if (after.length && w.leadsTo) return `${picked}Comes after ${list(after)} and leads into ${w.leadsTo}.`;
+    if (after.length) return `${picked}Comes after ${list(after)}.`;
+    if (w.leadsTo) return `${picked}Leads into ${w.leadsTo}.`;
+    return picked ? picked.trim() : patternSay(pred, t);
   };
 
   // a locked course that needs `code` and would no longer have it in time
@@ -575,14 +601,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const reflow = (code: string, depth: number) => {
     for (const d of dependents(code)) {
       if (!placedAt.has(d) || lockedCodes.has(d) || prereqOk(d, placedAt.get(d)!)) continue;
-      const from = placedAt.get(d)!;
       removeFrom(d);
       place(d, depth + 1);
-      const to = placedAt.get(d);
-      if (to) {
-        const it = termOf(to)!.items.find((i) => i.code === d)!;
-        it.reason += `; re-flowed from ${termLabel(from)} after ${code} moved`;
-      }
       reflow(d, depth + 1);
     }
   };
@@ -619,7 +639,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
         const pred = offering(g, t.strm);
         putIn(t, g, "", pred.probability);
         const it = t.items[t.items.length - 1];
-        it.reason = describe(g, t, pred) + mixNote(g, t) + extraReason;
+        it.reason = describe(g, t, pred) + extraReason;
       }
       reflow(code, depth);
     };
@@ -653,8 +673,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
         const pred = offering(mc, target2.strm);
         putIn(target2, mc, "", pred.probability);
         const it = target2.items[target2.items.length - 1];
-        it.reason = `${describe(mc, target2, pred)}${mixNote(mc, target2)}; moved from ${termLabel(t.strm)} to make room for ${code}`;
-        finish(t, `; swapped in for ${mc}`);
+        it.reason = describe(mc, target2, pred);
+        finish(t);
         reflow(mc, depth);
         return;
       }
@@ -667,12 +687,11 @@ export function planDegree(input: PlannerInput): PlannerResult {
       let extra = "";
       if (!tier.cap && !capOk(code, t)) {
         flags.push({ code: "MAJOR_CAP_RELAXED", courses: [code], strm: t.strm, reason: `${code} goes over ${mix.maxMajor} major courses in ${termLabel(t.strm)}: no other term works` });
-        extra += `; over the ${mix.maxMajor}-major-course cap because no other term works`;
       }
       if (!tier.timing && !timingOk(code, t)) {
         const rs = rulesOf(code).map((r) => r.text).join("; ");
         flags.push({ code: "TIMING_RELAXED", courses: [code], strm: t.strm, reason: `${code} could not follow its timing rule (${rs}); placed in ${termLabel(t.strm)}` });
-        extra += "; outside its usual timing because no term that fits it has room";
+        extra += " Placed outside its usual timing to make room.";
       }
       if (!tier.threshold && offering(code, t.strm).probability < threshold) {
         const p = offering(code, t.strm);
@@ -682,7 +701,6 @@ export function planDegree(input: PlannerInput): PlannerResult {
           strm: t.strm,
           reason: `${code} has no term with at least ${Math.round(threshold * 100)}% chance of running; placed in ${termLabel(t.strm)}, the best open term (${Math.round(p.probability * 100)}%)`,
         });
-        extra += "; below the offering threshold, check before registering";
       }
       return finish(t, extra);
     }
@@ -713,14 +731,14 @@ export function planDegree(input: PlannerInput): PlannerResult {
       flags.push({ code: "UNPLACED", courses: [], reason: `No room for ${ph.label}` });
       continue;
     }
-    addPlaceholder(t, ph.label, ph.credits, "This Bulletin requirement is not machine-readable yet", [ph.for]);
+    addPlaceholder(t, ph.label, ph.credits, "Your advisor can confirm the course.", [ph.for]);
     flags.push({ code: "UNRESOLVED_REQUIREMENT", courses: [], strm: t.strm, reason: ph.label });
   }
 
   for (const t of ugTerms()) {
     if (t.kind !== "abroad") continue;
     const left = t.maxCredits - creditsIn(t);
-    if (left > 0) addPlaceholder(t, `Study abroad coursework: ${t.abroad?.name ?? ""}`.trim(), left, `Courses chosen with the ${t.abroad?.name ?? "abroad"} program`);
+    if (left > 0) addPlaceholder(t, `Study abroad coursework: ${t.abroad?.name ?? ""}`.trim(), left, `Chosen with the ${t.abroad?.name ?? "abroad"} program.`);
   }
 
   // free electives toward 128, spread across terms: each goes to the regular term
@@ -735,21 +753,20 @@ export function planDegree(input: PlannerInput): PlannerResult {
         mixCounts(x).flexible - mixCounts(y).flexible || countIn(x) - countIn(y) || x.strm.localeCompare(y.strm),
     );
     const t = open[0];
-    const slot = mixCounts(t).flexible < mix.flexible ? "fills the elective-or-minor slot" : "rounds out the load";
-    addPlaceholder(t, "Free elective", cpc, `Free elective toward ${BU_RULES.totalCredits} credits; term mix: ${slot} (aim ${describeMix(mix)})`);
+    addPlaceholder(t, "Free elective", cpc, `Counts toward the ${BU_RULES.totalCredits} credits you need.`);
   }
   for (const t of ugTerms()) {
     if (ugCredits() >= BU_RULES.totalCredits) break;
     if (t.kind !== "summer") continue;
     while (ugCredits() < BU_RULES.totalCredits && countIn(t) < t.maxCourses)
-      addPlaceholder(t, "Free elective", cpc, `Free elective toward ${BU_RULES.totalCredits} credits (summer)`);
+      addPlaceholder(t, "Free elective", cpc, `Counts toward the ${BU_RULES.totalCredits} credits you need.`);
   }
   while (ugCredits() < BU_RULES.totalCredits) {
     const t = addExtraTerm();
     if (!t) break;
     flags.push({ code: "PAST_TARGET", courses: [], strm: t.strm, reason: `Credits reach ${BU_RULES.totalCredits} only after ${termLabel(target)}` });
     while (ugCredits() < BU_RULES.totalCredits && countIn(t) < t.maxCourses)
-      addPlaceholder(t, "Free elective", cpc, `Free elective toward ${BU_RULES.totalCredits} credits`);
+      addPlaceholder(t, "Free elective", cpc, `Counts toward the ${BU_RULES.totalCredits} credits you need.`);
   }
 
   // graduation term: last bachelor's term with anything in it

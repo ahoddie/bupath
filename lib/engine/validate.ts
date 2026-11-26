@@ -6,21 +6,16 @@ import { audit, buildPool, type AuditResult } from "./audit";
 import { childrenOf, coursesNamed, creditsOf, evalPrereq, matchesFilter, nodeName, parseCode, sameCourse } from "./rules";
 import { isSummer, termLabel } from "./terms";
 import {
-  DEFAULT_MIX,
   DEFAULT_TIMING,
-  describeMix,
   finalYear,
   firstFall,
   homeSchoolOf,
   LEVEL_ORDER_RULE,
-  mixDistance,
-  mixFor,
   nextRegularTerm,
   rulesFor,
   sameDeptLowerFirst,
   timingFromBulletin,
   yearOfStudy,
-  type MixCategory,
   type MixTable,
   type TimingRule,
 } from "./timing";
@@ -56,8 +51,6 @@ export type IssueCode =
   | "CAPSTONE_BEFORE_FINAL_YEAR"
   | "BULLETIN_TIMING"
   | "LEVEL_ORDER"
-  | "MAJOR_CAP_EXCEEDED"
-  | "TERM_MIX_OFF"
   /** issue codes of custom timing-table rows */
   | (string & {});
 
@@ -411,7 +404,7 @@ function checkPacing(
   history: Student["history"],
   issues: Issue[],
 ) {
-  const { catalog, student, plan } = input;
+  const { catalog, student } = input;
   const home = homeSchoolOf(student);
   const timing = input.timing ?? [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, catalog)];
   const entry = student.entryStrm;
@@ -489,41 +482,4 @@ function checkPacing(
         });
     }
 
-  // term composition
-  const mix = mixFor(student.prefs.load, home, input.mix ?? DEFAULT_MIX);
-  const layerOf = new Map(student.programs.map((s) => [s.id, s.layer]));
-  const catFor = (code: string | null, forRefs: { setId: string }[]): MixCategory => {
-    const layers = [
-      ...forRefs.map((f) => layerOf.get(f.setId)),
-      ...(code ? a.assignments.filter((x) => x.code === code).map((x) => layerOf.get(x.setId)) : []),
-    ];
-    if (layers.includes("major")) return "major";
-    if (layers.some((l) => l === "college" || l === "hub")) return "requirement";
-    return "flexible";
-  };
-  for (const t of plan.terms) {
-    if (t.kind !== "regular" && t.kind !== "extra") continue;
-    const counts = { major: 0, requirement: 0, flexible: 0 };
-    for (const i of t.items) if (i.credits > 0) counts[catFor(i.code, i.for)] += 1;
-    const n = counts.major + counts.requirement + counts.flexible;
-    if (n === 0) continue;
-    const majors = t.items.filter((i) => i.code && catFor(i.code, i.for) === "major").map((i) => i.code!);
-    if (counts.major > mix.maxMajor)
-      issues.push({
-        code: "MAJOR_CAP_EXCEEDED",
-        severity: "warning",
-        courses: majors.sort(),
-        strm: t.strm,
-        reason: `${t.label} has ${counts.major} major courses; the usual cap is ${mix.maxMajor}`,
-      });
-    const d = mixDistance(counts, mix);
-    if (d >= 3)
-      issues.push({
-        code: "TERM_MIX_OFF",
-        severity: "info",
-        courses: [],
-        strm: t.strm,
-        reason: `${t.label} has ${counts.major} major, ${counts.requirement} college/HUB and ${counts.flexible} elective or minor courses; a typical term is ${describeMix(mix)}`,
-      });
-  }
 }

@@ -166,6 +166,8 @@ export interface Course {
   catalogYears: string[];
   /** True when the course may be taken more than once for credit. */
   repeatable?: boolean;
+  /** True when BU runs it only at a study-abroad site (from schedule campuses). */
+  abroadOnly?: boolean;
   bulletinUrl?: string | null;
 }
 

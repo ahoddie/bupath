@@ -268,13 +268,17 @@ returns `{ plan, audit }`.
    earliest), so they spread out instead of piling up at the end; every fall
    and spring term up to graduation is topped up to full time.
 
-Every item's `reason` says why it is there and why that term, for example
-"Fills Core: CAS CS 210 (BA in Computer Science); after CAS CS 112 (Fall 2026);
-ran 4 of the last 4 springs (2023–2026) → 93%; term mix: 2nd major course in
-Spring 2027 (aim 2 major, 1 college/HUB, 1 elective or minor, at most 3
-major)". Courses under a timing rule add it too ("timing: first-year writing
-seminar in year 1"), and same-department ordering is named ("lower-level
-courses before upper-level ones in the same department: after CAS CS 112").
+Every item's `reason` is one short sentence on why it sits in that term,
+since the audit already says which requirements it counts toward. In order
+of precedence: its timing rule ("Writing seminars belong in your first
+year."), its prerequisite chain ("Comes after CAS CS 112 and leads into CAS
+CS 330."), or its offering pattern ("BU offers it in the fall."). Courses the
+student chose start with "You picked this course."
+
+Courses picked to fill a requirement must run at least half the time
+(`AUTO_PICK_MIN`, 0.5); a slot with too few such courses keeps the rest as
+candidates. A course is planned once: a cross-listing or a lettered variant
+with the same title (CS 411 and CS 411E) counts as the same course.
 
 ## timing.ts — pacing and term mix
 
@@ -348,8 +352,6 @@ term, and `reason`:
 | `CAPSTONE_BEFORE_FINAL_YEAR` | warning | a capstone, thesis or senior seminar before the final year |
 | `BULLETIN_TIMING` | warning | a course outside the year its Bulletin text gives |
 | `LEVEL_ORDER` | info | an upper-level course before a lower-level one in its department |
-| `MAJOR_CAP_EXCEEDED` | warning | more than 3 major courses in one term |
-| `TERM_MIX_OFF` | info | a term 3 or more courses away from the usual mix |
 
 ## requirements.ts — requirement builder
 

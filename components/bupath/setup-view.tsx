@@ -294,7 +294,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const progs = usePrograms();
   const abroad = useAsync(setup.abroad.on ? "abroad" : null, (signal) => api.abroad(signal));
   const [tried, setTried] = useState(false);
-  const [extra, setExtra] = useState(setup.abroad.on || setup.summer || setup.special.length > 0 || setup.load !== 4 || !setup.useAP);
+  const [extra, setExtra] = useState(setup.abroad.on || !!setup.gap?.on || setup.summer || setup.special.length > 0 || setup.load !== 4 || !setup.useAP);
   const list = progs.data?.programs ?? [];
   const byId = (id: string) => list.find((p) => p.id === id);
 
@@ -323,6 +323,14 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
     for (let s = entry; s <= last; s = nextTerm(s, false)) if (s > cur && yearOfStudy(entry, s) >= 2) out.push(s);
     return out;
   }, [entry, now, setup]);
+  const gap = setup.gap ?? { on: false, terms: [] };
+  const gapTerms = useMemo(() => {
+    const out: Strm[] = [];
+    const cur = termAt(now), last = finishStrm(setup);
+    for (let s = nextTerm(cur, false); s <= last; s = nextTerm(s, false)) if (s !== setup.abroad.strm) out.push(s);
+    return out;
+  }, [now, setup]);
+  const toggleGap = (t: Strm) => update({ gap: { ...gap, terms: gap.terms.includes(t) ? gap.terms.filter((x) => x !== t) : [...gap.terms, t] } });
   const season = setup.abroad.strm ? parseStrm(setup.abroad.strm).season : null;
   const abroadOptions = (abroad.data?.programs ?? []).filter((p) => !season || p.terms.includes(season)).map((p) => ({ id: p.id, label: p.name, note: p.creditsMax ? `${p.creditsMax} credits` : undefined }));
 
@@ -387,6 +395,20 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
                         <Combobox label="Program" values={setup.abroad.programId ? [setup.abroad.programId] : []} options={abroadOptions}
                           onChange={(v) => update({ abroad: { ...setup.abroad, programId: v[v.length - 1] ?? "" } })} placeholder="Search BU Study Abroad" />
                       )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="xtra">
+                <Checkbox checked={gap.on} onChange={(v) => update({ gap: { ...gap, on: v } })}>Include a gap semester</Checkbox>
+                <div className={`exp${gap.on ? " open" : ""}`} inert={!gap.on}>
+                  <div>
+                    <div className="xtra-b">
+                      <div className="field"><span className="fl" id="gap-t">Which semesters?</span>
+                        <div className="seg wrap" role="group" aria-labelledby="gap-t">
+                          {gapTerms.map((t) => <button type="button" key={t} aria-pressed={gap.terms.includes(t)} onClick={() => toggleGap(t)}>{termLabel(t)}</button>)}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>

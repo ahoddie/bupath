@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyCalibration, backtestOfferings, brierScore, fitCalibration, fitOfferingModel, formatBacktest } from "../offering";
 import { syntheticHistory } from "./synthetic-history";
 import { catalogOf, course } from "./fixtures";
-import { offeringHistoryFromSections } from "../adapters";
+import { abroadOnlyCourses, offeringHistoryFromSections } from "../adapters";
 
 const termsSince2022 = ["2228", "2231", "2238", "2241", "2248", "2251", "2258", "2261"];
 
@@ -122,5 +122,19 @@ describe("backtest on synthetic history", () => {
     expect(r.calibrated.brier).toBeLessThan(r.baseline.brier);
     expect(r.calibrated.reliability.length).toBeGreaterThan(2);
     expect(formatBacktest(r)).toMatch(/Brier/);
+  });
+});
+
+describe("abroadOnlyCourses", () => {
+  it("marks courses that run only at sites abroad", () => {
+    const row = (course_code: string, campus_location: string, enrollment_total = 0) => ({ strm: "2268", course_code, section: "A1", campus_location, enrollment_total });
+    const set = abroadOnlyCourses([
+      row("CAS EC 361E", "France"),
+      row("CAS EC 361E", "Charles River", 0),
+      row("CAS CS 411", "Charles River", 120),
+      row("CAS HI 200", "London"),
+      row("CAS HI 200", "Charles River", 40),
+    ]);
+    expect([...set]).toEqual(["CAS EC 361E"]);
   });
 });

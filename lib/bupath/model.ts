@@ -36,6 +36,8 @@ export type Setup = {
   summer: boolean;
   useAP: boolean;
   abroad: { on: boolean; strm: Strm | ""; programId: string };
+  /** Fall or spring terms off from BU (gap semesters). Optional in stored setups from before it existed. */
+  gap?: { on: boolean; terms: Strm[] };
   history: HistoryEntry[];
   transcriptFile: string | null;
   transcriptSeen: boolean;
@@ -52,7 +54,7 @@ export function blankSetup(now: Date): Setup {
   const entry = t.season === "spring" ? cur : t.season === "fall" ? cur : strmOf("fall", t.year);
   return {
     entryStrm: entry, years: 4, catalogYear: catalogYearFor(entry), college: "cas", majors: [], minors: [], special: [],
-    load: 4, summer: false, useAP: true, abroad: { on: false, strm: "", programId: "" },
+    load: 4, summer: false, useAP: true, abroad: { on: false, strm: "", programId: "" }, gap: { on: false, terms: [] },
     history: [], transcriptFile: null, transcriptSeen: false, suggested: [],
   };
 }
@@ -133,6 +135,7 @@ export function toStudent(s: Setup): StudentInput {
       load: s.load, summer: s.summer, useAP: s.useAP, graduationTargetYears: s.years, mustTake: [], locked: [],
       abroadTerms: s.abroad.on && s.abroad.strm && s.abroad.programId ? [{ strm: s.abroad.strm, programId: s.abroad.programId }] : [],
     },
+    leaves: s.gap?.on ? [...s.gap.terms].sort() : [],
     selection: {
       catalogYear: s.catalogYear, college: s.college,
       majors: s.majors.map((programId, i) => (i ? { programId, mode: "double_major" as const } : { programId })),
@@ -163,7 +166,9 @@ export type PlanState = {
 };
 
 /** Changes whenever the plan is edited or the student's setup changes. */
-export const checkKey = (p: Pick<PlanState, "rev">, student: StudentInput) => `${p.rev}|${JSON.stringify(student)}`;
+/** Bumped when the engine's checks change, so stored plans are checked again. */
+const CHECK_VERSION = 2;
+export const checkKey = (p: Pick<PlanState, "rev">, student: StudentInput) => `v${CHECK_VERSION}|${p.rev}|${JSON.stringify(student)}`;
 
 const withIds = (items: PlanItem[]): UiItem[] => items.map((it) => ({ ...it, id: newId("p") }));
 
