@@ -9,7 +9,7 @@ import { addCourse, countsToward, itemCredits, pct, plannedItems, termAt, termLa
 import { setPlan, useApp } from "../../lib/bupath/store";
 import { useAsync } from "../../lib/bupath/use-async";
 import { Listbox } from "./fields";
-import { ErrorNote, HubTags, KindTag, Loading, Mark, STATUS_TEXT, SW, type MarkKind } from "./ui";
+import { ErrorNote, HubUnits, KindTag, Loading, Mark, STATUS_TEXT, SW, type MarkKind } from "./ui";
 
 const PAGE = 40;
 const ALL_HUB = "Every BU Hub area";
@@ -105,7 +105,10 @@ function Detail({ c, plan, where, onClose }: { c: CourseInfo; plan: PlanState; w
   const now = termAt(new Date());
   const terms = plan.terms.filter((t) => t.strm > now);
   const chances = useAsync(terms.length ? `${c.code}|${terms.map((t) => t.strm).join(",")}` : null, (signal) => api.offerings({ courses: [c.code], terms: terms.map((t) => t.strm) }, signal));
-  const counts = countsToward(plan.audit, c.code);
+  const counted = countsToward(plan.audit, c.code);
+  /* Hub areas live in the BU Hub list below, so this list keeps the programs */
+  const counts = c.hubUnits.length ? counted.filter((r) => r.layer !== "hub") : counted;
+  const hubCounted = counted.length ? counted.filter((r) => r.layer === "hub").map((r) => r.requirement ?? "") : null;
   const placed = plannedItems(plan).find((x) => x.item.code === c.code);
   const targets: Where[] = [...plan.terms.map((t) => t.strm as Where), "rail"];
   const done = where?.status === "done" || where?.status === "prog";
@@ -123,7 +126,7 @@ function Detail({ c, plan, where, onClose }: { c: CourseInfo; plan: PlanState; w
             <ul>{counts.map((r, i) => <li key={i}>{r.layer === "hub" ? "BU Hub" : shortProgramName(r.set)}<KindTag kind={r.layer === "hub" ? null : LAYER_LABEL[r.layer]} />{r.requirement && <span className="mu">{r.requirement}</span>}</li>)}</ul>
           </>
         )}
-        {c.hubUnits.length > 0 && <><h5>BU Hub</h5><HubTags units={c.hubUnits} /></>}
+        {c.hubUnits.length > 0 && <><h5>BU Hub</h5><HubUnits units={c.hubUnits} counted={hubCounted} /></>}
         {terms.length > 0 && (
           <>
             <h5>Chance BU offers it</h5>

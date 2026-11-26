@@ -391,6 +391,12 @@ table.ss { border-collapse: separate; border-spacing: 0; table-layout: fixed; fo
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 4px 0 10px; border: 1px solid var(--ink); border-radius: var(--r-s); background: var(--sand); white-space: nowrap; }
 .chip.ro { padding-right: 10px; }
 .chip-n { margin-left: -4px; color: var(--ink-2); }
+/* BU Hub areas on a course: the ones it fills for you first, as tags; the rest in quiet text */
+.hub-u { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.hub-u li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 32px; font-size: 14px; }
+.hub-u li > :first-child { justify-self: start; }
+.hub-u .tag { white-space: normal; }
+.hub-u li > .sm { text-align: right; }
 .chip .kt { margin-left: 2px; }
 .chip button { width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--r-xs); }
 .chip button:hover { background-image: linear-gradient(var(--wash), var(--wash)); }

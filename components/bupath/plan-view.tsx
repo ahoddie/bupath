@@ -17,7 +17,7 @@ import type { Strm } from "../../lib/engine/types";
 import type { Severity } from "../../lib/engine/validate";
 import { Checkbox } from "./fields";
 import { GradCap } from "./logo";
-import { Bar, CoursePicker, ErrorNote, HubTags, IssueList, IssueMark, KindTag, Loading, Mark, STATUS_TEXT, SW, StackBar } from "./ui";
+import { Bar, CoursePicker, ErrorNote, HubUnits, IssueList, IssueMark, KindTag, Loading, Mark, STATUS_TEXT, SW, StackBar } from "./ui";
 
 type Drag = { id: string; from: Where; x: number; y: number; ox: number; oy: number; w: number; h: number; to?: Where };
 const RAIL = "rail";
@@ -411,13 +411,16 @@ function Overview({ plan, checking }: { plan: PlanState; checking: boolean }) {
   );
 }
 
-function CountsToward({ plan, code, fallback }: { plan: PlanState; code: string | null; fallback: UiItem["for"] }) {
+/** Programs a course counts toward. BU Hub areas appear here only when the Hub list below has nothing to show. */
+function CountsToward({ plan, code, fallback, hubShown }: { plan: PlanState; code: string | null; fallback: UiItem["for"]; hubShown: boolean }) {
   const counted = code ? countsToward(plan.audit, code) : [];
-  const rows = counted.length ? counted.map((c) => ({ set: c.set, layer: c.layer, req: c.requirement }))
+  const all = counted.length ? counted.map((c) => ({ set: c.set, layer: c.layer, req: c.requirement }))
     : fallback.map((f) => {
       const src = plan.requirements.sources.find((s) => s.setId === f.setId);
       return { set: setName(plan, f.setId), layer: src?.layer ?? "", req: requirementLabel(plan.audit, f.setId, f.path) };
     });
+  const rows = hubShown ? all.filter((r) => r.layer !== "hub") : all;
+  if (!rows.length && all.length) return null;
   return (
     <>
       <h5>Counts toward</h5>
@@ -429,6 +432,8 @@ function CountsToward({ plan, code, fallback }: { plan: PlanState; code: string 
     </>
   );
 }
+
+const hubCounted = (plan: PlanState, code: string) => countsToward(plan.audit, code).filter((c) => c.layer === "hub").map((c) => c.requirement ?? "");
 
 function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanState; item: UiItem; where: Where; title: string; hub: string[]; onClose: () => void }) {
   const [menu, setMenu] = useState(false);
@@ -445,13 +450,13 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
       {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
       <h5>Justification</h5>
       <p className="sm">{item.movedFrom ? `You moved this from ${item.movedFrom === RAIL ? "To place" : termLabel(item.movedFrom)}. ` : ""}{item.reason}</p>
-      <CountsToward plan={plan} code={item.code} fallback={item.for} />
+      <CountsToward plan={plan} code={item.code} fallback={item.for} hubShown={!!item.code && hub.length > 0} />
       {item.code && (item.confirmed || advisorSlots(plan, item).length > 0) && (
         <div className="cd-ok">
           <Checkbox checked={!!item.confirmed} onChange={(v) => setPlan((st) => setConfirmed(st, item.id, v))}>Confirmed with an advisor</Checkbox>
         </div>
       )}
-      {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}
+      {item.code && hub.length > 0 && <><h5>BU Hub</h5><HubUnits units={hub} counted={hubCounted(plan, item.code)} /></>}
       {item.code && where !== RAIL && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
       {!item.code && (
         <>
@@ -509,8 +514,8 @@ function HistoryDetail({ plan, e, now, title, hub, onClose }: { plan: PlanState;
       <div className="h2">{title}</div>
       <div className="sm mu">{e.credits} credits · {e.strm ? termLabel(e.strm) : "Before BU"} · {historyStatusText(e, now)}</div>
       {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
-      <CountsToward plan={plan} code={e.code} fallback={[]} />
-      {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}
+      <CountsToward plan={plan} code={e.code} fallback={[]} hubShown={hub.length > 0} />
+      {hub.length > 0 && <><h5>BU Hub</h5><HubUnits units={hub} counted={hubCounted(plan, e.code)} /></>}
     </div>
   );
 }

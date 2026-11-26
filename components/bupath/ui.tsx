@@ -79,6 +79,27 @@ export function HubTags({ units }: { units: string[] }) {
   return <div className="row" style={{ gap: 6 }}>{units.map((h) => <span key={h} className="tag hub" title={hubName(h)}>{hubName(h)}</span>)}</div>;
 }
 
+const hubKey = (t: string) => t.toLowerCase().replace(/[‘’']/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Every BU Hub area a course carries, with the ones it fills in this plan first.
+    `counted` holds the plan's Hub requirement labels for the course; null when the course sits outside the plan. */
+export function HubUnits({ units, counted }: { units: string[]; counted: string[] | null }) {
+  if (!units.length) return null;
+  if (!counted) return <HubTags units={units} />;
+  const filled = new Set(counted.flatMap((l) => l.split(/\s+or\s+|,\s*/i)).map(hubKey));
+  const rows = units.map((u) => ({ u, name: hubName(u), on: filled.has(hubKey(hubName(u))) })).sort((a, b) => Number(b.on) - Number(a.on));
+  return (
+    <ul className="hub-u">
+      {rows.map((r) => (
+        <li key={r.u} className={r.on ? "on" : undefined}>
+          <span className={r.on ? "tag hub" : "mu"}>{r.name}</span>
+          <span className="sm mu">{r.on ? "Counts for you" : "Filled by another course"}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function Bar({ value, total, mini, label }: { value: number; total: number; mini?: boolean; label?: string }) {
   return (
     <div className={`bar${mini ? " mini" : ""}`} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(value, total)}>
