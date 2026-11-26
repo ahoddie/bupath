@@ -28,3 +28,17 @@ export function AvenueMark({ className = "mark", animate = true }: { className?:
     </svg>
   );
 }
+
+/* Graduation cap: the Avenue curve rides across the board and the tassel is the red of the graduation tower. */
+export function GradCap({ className = "cap" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 64 48" aria-hidden="true">
+      <path className="cap-ink" d="M18 22V31C18 36 46 36 46 31V22L32 27Z" />
+      <path className="cap-ink" d="M32 5L61 16L32 27L3 16Z" />
+      <path className="cap-trk" d="M12 18C22 18 30 14 44 11" />
+      <path className="cap-cord" d="M32 16L53 20V33" />
+      <circle className="cap-ink" cx="32" cy="16" r="2.5" />
+      <rect className="cap-tassel" x="50.5" y="32" width="5" height="11" rx="1.5" />
+    </svg>
+  );
+}

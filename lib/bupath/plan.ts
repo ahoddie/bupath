@@ -18,7 +18,6 @@ export type PlanState = {
   college: string;
   programs: string[];
   custom: Record<string, Course>;
-  grades: Record<string, string>;
 };
 
 export const isOpen = (k: string) => k.startsWith("ph:");
@@ -140,15 +139,19 @@ export function sharedCourses(s: PlanState) {
   return plannedCodes(s).filter((k) => programsOf(s, k).length > 1);
 }
 
-const POINTS: Record<string, number> = { A: 4, "A-": 3.7, "B+": 3.3, B: 3, "B-": 2.7, "C+": 2.3, C: 2, "C-": 1.7, "D+": 1.3, D: 1, F: 0 };
-export function gpa(s: PlanState): string | null {
-  let pts = 0, cr = 0;
-  for (const [k, g] of Object.entries(s.grades)) {
-    if (!(g in POINTS)) continue;
-    const c = courseOf(s, k)?.credits ?? 4;
-    pts += POINTS[g] * c; cr += c;
-  }
-  return cr ? (pts / cr).toFixed(2) : null;
+/** Where a course sits inside its semester: major, then minor, then BU Hub and college, then electives. */
+function groupOf(s: PlanState, code: string): number {
+  if (isOpen(code)) return isFreeElective(code) ? 3 : 2;
+  const kinds = programsOf(s, code).map((p) => kindOf(s, p));
+  if (kinds.includes("Major")) return 0;
+  if (kinds.includes("Minor")) return 1;
+  return courseOf(s, code)?.hub.length ? 2 : 3;
+}
+const labelOf = (code: string) => (isOpen(code) ? `~${openArea(code)}` : code);
+
+/** The fixed order of courses inside one semester, alphabetical within each group. */
+export function sortTerm(s: PlanState, codes: string[]): string[] {
+  return [...codes].sort((a, b) => groupOf(s, a) - groupOf(s, b) || labelOf(a).localeCompare(labelOf(b)));
 }
 
 /** Move a course to a term, before the code `before` (or at the end). */

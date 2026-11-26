@@ -60,12 +60,11 @@ export function ExportView() {
               {format === "xlsx" && (
                 <div className="row">
                   <button className="swt" role="switch" aria-checked={dropdowns} aria-labelledby="ddl" onClick={() => setDropdowns(!dropdowns)} />
-                  <span id="ddl">TRUE / FALSE picker in the Done column</span>
+                  <span id="ddl">Add checkboxes to mark courses done in the spreadsheet</span>
                 </div>
               )}
             </div>
             <div className="xd-f">
-              <span className="sm mu row" style={{ gap: 6 }}><Laptop strokeWidth={SW} width={15} height={15} />Made and saved on this computer</span>
               <button className="btn s pri" onClick={exportFile} disabled={busy}><Download strokeWidth={SW} />{busy ? "Building…" : format === "xlsx" ? "Export workbook" : "Export CSV"}</button>
             </div>
           </section>

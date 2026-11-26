@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronDown, Link2, Plus } from "lucide-react";
+import { ChevronDown, Link2 } from "lucide-react";
 import { CATALOG, HUB, honorsFor } from "../../lib/bupath/catalog";
 import {
-  RAIL, countsOf, courseOf, credits, gpa, hubAreaCourses, hubProgress, kindOf, programProgress, programsOf, reqStatus, sharedCourses, slotsFor, stats, status, termOf,
+  RAIL, countsOf, courseOf, credits, hubAreaCourses, hubProgress, kindOf, programProgress, programsOf, reqStatus, sharedCourses, slotsFor, stats, status, termOf,
 } from "../../lib/bupath/plan";
-import { setPlan, usePlan } from "../../lib/bupath/store";
+import { usePlan } from "../../lib/bupath/store";
 import { Bar, KindTag, Mark, Slots, StackBar, SW } from "./ui";
 
 export function ProgressView() {
@@ -14,7 +14,7 @@ export function ProgressView() {
   const [openRq, setOpenRq] = useState<string[]>([]);
   const st = stats(s), hub = hubProgress(s), progs = programProgress(s), shared = sharedCourses(s);
   const cur = (s.current && s.rows[s.current]) || [];
-  const g = gpa(s), majors = s.programs.filter((id) => id.endsWith("-major")).length;
+  const majors = s.programs.filter((id) => id.endsWith("-major")).length;
   const planned = st.d + st.p + st.pl + st.o;
   const toggleRq = (id: string) => setOpenRq((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
 
@@ -34,7 +34,6 @@ export function ProgressView() {
             <div className="th"><h2 className="h3">{s.college}</h2><span className="tc">College</span></div>
             <div className="rq"><Mark s="prog" /><span className="rq-n"><span>Credits</span><span className="sm mu">128 to graduate</span></span><Bar value={st.d} total={st.goal} mini /><span className="sm mu rq-c">{st.d} of {st.goal}</span><span /></div>
             <div className="rq"><Mark s="prog" /><span className="rq-n"><span>BU Hub</span><span className="sm mu">All {hub.total} units</span></span><Bar value={hub.done} total={hub.total} mini /><span className="sm mu rq-c">{hub.done} of {hub.total}</span><span /></div>
-            {g && <div className="rq"><Mark s={Number(g) >= 2 ? "done" : "prog"} /><span className="rq-n"><span>Cumulative GPA</span><span className="sm mu">2.00 or higher</span></span><span /><span className="sm mu rq-c">{g}</span><span /></div>}
             <div className="rq"><Mark s={majors ? "done" : "left"} /><span className="rq-n"><span>Major</span><span className="sm mu">At least one declared</span></span><span /><span className="sm mu rq-c">{majors ? "Declared" : "Choose one"}</span><span /></div>
           </section>
 
@@ -84,29 +83,14 @@ export function ProgressView() {
             </section>
           ))}
 
-          <section className="term hon">
-            <div className="th"><h2 className="h3">Honors</h2><span className="tc">Optional</span></div>
-            {honorsFor(s.programs).map((H) => {
-              const on = s.honors.includes(H.id);
-              return (
-                <div className="hon-r" key={H.id}>
-                  <div className="hon-h">
-                    <span className="rq-n"><span>{H.name}</span><span className="sm mu">{H.sub}</span></span>
-                    <button className="btn s" aria-pressed={on} onClick={() => setPlan((p) => ({ ...p, honors: on ? p.honors.filter((x) => x !== H.id) : [...p.honors, H.id] }))}>
-                      {on ? <><Check strokeWidth={SW} />Added</> : <><Plus strokeWidth={SW} />Add</>}
-                    </button>
-                  </div>
-                  <div className={`exp${on ? " open" : ""}`} inert={!on}>
-                    <div>
-                      {H.items.map(([n, r, k]) => (
-                        <div className="rq" key={n}><Mark s="left" /><span className="rq-n"><span>{n}</span><span className="sm mu">{r}</span></span><Slots slots={Array(k).fill("left")} /><span className="sm mu rq-c">0 of {k}</span><span /></div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </section>
+          {honorsFor(s.programs).filter((H) => s.honors.includes(H.id)).map((H) => (
+            <section className="term" key={H.id}>
+              <div className="th"><h2 className="h3">{H.name}</h2><span className="tc">{H.sub}</span></div>
+              {H.items.map(([n, r, k]) => (
+                <div className="rq" key={n}><Mark s="left" /><span className="rq-n"><span>{n}</span><span className="sm mu">{r}</span></span><Slots slots={Array(k).fill("left")} /><span className="sm mu rq-c">0 of {k}</span><span /></div>
+              ))}
+            </section>
+          ))}
         </div>
 
         <aside className="pg-rail">
@@ -143,8 +127,8 @@ export function ProgressView() {
                     <span>{a}</span>
                     <span className="hcs">
                       {Array.from({ length: n }, (_, i) => sup[i]
-                        ? <span className="hc" key={i}><Mark s={status(s, sup[i])} small /><span className="code">{sup[i].replace("CAS ", "")}</span></span>
-                        : <span className="hc" key={i}><Mark s="left" small /><span className="mu">{slotsWhere.shift() ?? "Left"}</span></span>)}
+                        ? <span className="hc" key={i}><span className="code">{sup[i].replace("CAS ", "")}</span><Mark s={status(s, sup[i])} small /></span>
+                        : <span className="hc" key={i}><span className="mu">{slotsWhere.shift() ?? "Left"}</span><Mark s="left" small /></span>)}
                     </span>
                   </div>
                 );

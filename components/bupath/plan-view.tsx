@@ -5,13 +5,13 @@ import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, TriangleA
 import { CREDITS_TO_GRADUATE, yearLabel } from "../../lib/bupath/catalog";
 import {
   RAIL, addCourse, countsOf, courseOf, credits, hubProgress, isFreeElective, isOpen, lockedBy, moveCourse, openArea, openSlot,
-  programProgress, programsIn, programsOf, removeCourse, stats, status, stillToFit, termLoad, termOf, termStatus, type PlanState,
+  programProgress, programsIn, programsOf, removeCourse, sortTerm, stats, status, stillToFit, termLoad, termOf, termStatus, type PlanState,
 } from "../../lib/bupath/plan";
 import { setPlan, toggleDone, usePlan } from "../../lib/bupath/store";
-import { AvenueMark } from "./logo";
+import { GradCap } from "./logo";
 import { Bar, CoursePicker, KindTag, Mark, STATUS_TEXT, SW, StackBar } from "./ui";
 
-type Drag = { code: string; from: string; x: number; y: number; ox: number; oy: number; w: number; h: number; to?: string; before?: string };
+type Drag = { code: string; from: string; x: number; y: number; ox: number; oy: number; w: number; h: number; to?: string };
 function rowPrograms(s: PlanState, code: string) {
   if (isOpen(code)) return isFreeElective(code) ? [] : ["BU Hub"];
   return [...programsOf(s, code), ...(courseOf(s, code)?.hub.length ? ["BU Hub"] : [])];
@@ -51,13 +51,8 @@ export function PlanView() {
       }
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
       const term = el?.closest<HTMLElement>("[data-term]");
-      let to: string | undefined, before: string | undefined;
-      if (term && term.dataset.drop !== "no") {
-        to = term.dataset.term;
-        const rows = [...term.querySelectorAll<HTMLElement>("[data-code]")].filter((x) => x.dataset.code !== code);
-        before = rows.find((x) => { const b = x.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; })?.dataset.code;
-      }
-      const d = { code, from, x: ev.clientX, y: ev.clientY, ox: sx - r.left, oy: sy - r.top, w: r.width, h: r.height, to, before };
+      const to = term && term.dataset.drop !== "no" ? term.dataset.term : undefined;
+      const d = { code, from, x: ev.clientX, y: ev.clientY, ox: sx - r.left, oy: sy - r.top, w: r.width, h: r.height, to };
       dragRef.current = d;
       setDrag(d);
     };
@@ -71,7 +66,7 @@ export function PlanView() {
       if (!started) { setSel((cur) => (cur === code ? null : code)); return; }
       if (d?.to) {
         dropRect.current = { code, left: d.x - d.ox, top: d.y - d.oy };
-        setPlan((st) => moveCourse(st, code, d.to!, d.before));
+        setPlan((st) => moveCourse(st, code, d.to!));
       }
     };
     addEventListener("pointermove", move);
@@ -106,8 +101,8 @@ export function PlanView() {
 
   function rowsWithSlot(termName: string, list: string[]) {
     const out = list.map((k) => rowEl(k, termName));
-    if (drag?.to === termName) {
-      const i = drag.before ? list.indexOf(drag.before) : -1;
+    if (drag?.to === termName && drag.from !== termName) {
+      const i = sortTerm(s, [...list.filter((k) => k !== drag.code), drag.code]).indexOf(drag.code);
       const slot = <div key="__slot" className="slot" style={{ height: drag.h - 8 }} />;
       if (i >= 0) out.splice(i, 0, slot); else out.push(slot);
     }
@@ -116,7 +111,7 @@ export function PlanView() {
 
   function termCard(name: string) {
     const t = s.terms.find((x) => x.name === name)!;
-    const list = s.rows[name] ?? [];
+    const list = sortTerm(s, s.rows[name] ?? []);
     const ts = termStatus(s, name), cr = credits(s, list), load = termLoad(s, name, list);
     return (
       <section key={name} data-term={name} className={`term${t.summer ? " summer" : ""}${load ? " " + load : ""}${drag?.to === name ? " drop" : ""}`}>
@@ -149,7 +144,7 @@ export function PlanView() {
   }
 
   const pre = s.terms[0];
-  const preList = s.rows[pre.name] ?? [];
+  const preList = sortTerm(s, s.rows[pre.name] ?? []);
   const years = [...new Set(s.terms.filter((t) => !t.pre).map((t) => t.year))];
   const lastYear = years[years.length - 1];
   const ghost = drag && drag.x !== undefined ? drag : null;
@@ -203,7 +198,7 @@ export function PlanView() {
             );
           })}
           <div className="grad">
-            <AvenueMark animate={false} />
+            <GradCap />
             <div><div className="h3">Graduation</div><div className="sm mu">{s.graduation}</div></div>
           </div>
         </div>
@@ -212,7 +207,7 @@ export function PlanView() {
           {(!sel || !termOf(s, sel)) && <Overview s={s} />}
           <section className="term" data-term={RAIL}>
             <div className="th"><h3>To place</h3><span className="tc">{(s.rows[RAIL] ?? []).length} open</span></div>
-            {rowsWithSlot(RAIL, s.rows[RAIL] ?? [])}
+            {rowsWithSlot(RAIL, sortTerm(s, s.rows[RAIL] ?? []))}
           </section>
         </aside>
       </div>
@@ -296,12 +291,12 @@ function CourseDetail({ s, code, onClose }: { s: PlanState; code: string; onClos
     );
   }
 
-  const c = courseOf(s, code)!, st = status(s, code), counts = countsOf(s, code), grade = s.grades[code];
+  const c = courseOf(s, code)!, st = status(s, code), counts = countsOf(s, code);
   return (
     <div className="cd">
       <div className="cd-h"><span className="code">{code}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
       <div className="h2">{c.title}</div>
-      <div className="sm mu">{c.credits} credits · {term} · {STATUS_TEXT[st]}{grade ? ` · ${grade}` : ""}</div>
+      <div className="sm mu">{c.credits} credits · {term} · {STATUS_TEXT[st]}</div>
       <h5>Counts toward</h5>
       <ul>
         {counts.length

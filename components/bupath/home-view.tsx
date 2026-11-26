@@ -4,11 +4,10 @@ import { useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Laptop, Upload } from "lucide-react";
-import { blankSetup, withTranscript } from "../../lib/bupath/generate";
-import { SAMPLE_TRANSCRIPT } from "../../lib/bupath/sample";
-import { setSetup, useApp, useHydrated } from "../../lib/bupath/store";
+import { ArrowRight, Laptop } from "lucide-react";
+import { useApp, useHydrated } from "../../lib/bupath/store";
 import { Brand, PlanMenu } from "./app-header";
+import { PhotoWarp } from "./photo-warp";
 import { Mark, SW } from "./ui";
 
 export function Privacy() {
@@ -27,13 +26,6 @@ export function HomeView() {
   useEffect(() => { router.prefetch("/setup"); }, [router]);
   useEffect(() => { if (hydrated && plan) router.replace("/plan"); }, [hydrated, plan, router]);
 
-  function onFile(f: File | undefined) {
-    if (!f) return;
-    const base = setup ?? blankSetup(new Date());
-    setSetup(withTranscript(base, SAMPLE_TRANSCRIPT, f.name));
-    router.push("/setup");
-  }
-
   const steps = [
     { t: "Your transcript", d: "Courses you have already taken at BU", done: !!setup?.transcriptSeen },
     { t: "Your programs", d: "Majors, minors, and when you finish", done: !!setup?.majors.length },
@@ -43,7 +35,7 @@ export function HomeView() {
   const started = hydrated && !!setup;
 
   return (
-    <>
+    <div className="home-page">
       <header className="top">
         <Brand />
         <span className="spacer" />
@@ -52,21 +44,14 @@ export function HomeView() {
       <main className="home-w">
         <figure className="home-photo" style={{ position: "relative" }}>
           <Image src="/img/bu-cas.jpg" fill priority sizes="(max-width: 1240px) 100vw, 1192px" alt="The College of Arts and Sciences building on Commonwealth Avenue, with Marsh Chapel's towers behind it" />
+          <PhotoWarp />
         </figure>
         <div className="home">
           <div>
             <h1 className="d">Welcome to BUPath</h1>
-            <p className="mu home-lede">A place to plan your BU course list, one semester at a time, with your majors, minors and BU Hub requirements side by side.</p>
+            <p className="mu home-lede">Plan your BU course list with confidence, meeting the requirements for your major, minors, and the BU Hub with flexibility for electives and study abroad. Brought to you by StuGov IT.</p>
             <div className="row home-cta">
-              {started ? (
-                <Link className="btn pri lg" href="/setup">Continue your plan</Link>
-              ) : (
-                <label className="btn pri lg">
-                  <Upload strokeWidth={SW} />Upload your transcript
-                  <input type="file" accept=".pdf,application/pdf" className="vh" onChange={(e) => onFile(e.target.files?.[0])} />
-                </label>
-              )}
-              {!started && <Link className="btn q" href="/setup">Add courses by hand</Link>}
+              <Link className="btn pri big" href="/setup">{started ? "Continue your plan" : "Plan my courses"}<ArrowRight strokeWidth={SW} /></Link>
             </div>
             <p className="credit">Photo: Fletcher6, CC BY-SA 3.0</p>
           </div>
@@ -79,10 +64,9 @@ export function HomeView() {
                 </li>
               ))}
             </ol>
-            <Privacy />
           </div>
         </div>
       </main>
-    </>
+    </div>
   );
 }

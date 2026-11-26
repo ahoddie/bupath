@@ -1,11 +1,11 @@
 /* Turns the setup answers and transcript into a first plan through graduation. */
 import {
-  CATALOG, COLLEGES, HUB_AREAS, PRE, RAIL, catalogFor, defaultFinish, programById, termForDate, termIndex, termsFor,
+  CATALOG, COLLEGES, HUB_AREAS, PRE, RAIL, catalogFor, honorsFor, defaultFinish, programById, termForDate, termIndex, termsFor,
   type Course, type Program,
 } from "./catalog";
 import { openSlot, type PlanState } from "./plan";
 
-export type Entry = { code: string; title: string; credits: number; term: string; grade?: string };
+export type Entry = { code: string; title: string; credits: number; term: string };
 
 export type Setup = {
   start: string;
@@ -16,6 +16,7 @@ export type Setup = {
   minors: string[];
   abroad: { on: boolean; term: string; city: string };
   summer: { on: boolean; terms: string[] };
+  honors: string[];
   transcript: Entry[];
   transcriptFile: string | null;
   transcriptSeen: boolean;
@@ -26,7 +27,7 @@ export function blankSetup(now: Date): Setup {
   const start = cur.startsWith("Summer") ? `Fall ${now.getFullYear()}` : cur;
   return {
     start, finish: defaultFinish(start), catalog: catalogFor(start), college: COLLEGES[0], majors: [], minors: [],
-    abroad: { on: false, term: "", city: "" }, summer: { on: false, terms: [] }, transcript: [], transcriptFile: null, transcriptSeen: false,
+    abroad: { on: false, term: "", city: "" }, summer: { on: false, terms: [] }, honors: [], transcript: [], transcriptFile: null, transcriptSeen: false,
   };
 }
 
@@ -43,7 +44,6 @@ export function withTranscript(setup: Setup, transcript: Entry[], file: string |
 }
 
 const level = (k: string) => Number(k.slice(-3)) || 0;
-const IN_PROGRESS = new Set(["IP", "I", ""]);
 
 export function buildPlan(setup: Setup, now: Date): PlanState {
   const abroad = setup.abroad.on && setup.abroad.term ? { term: setup.abroad.term, city: setup.abroad.city || "Abroad" } : null;
@@ -51,7 +51,7 @@ export function buildPlan(setup: Setup, now: Date): PlanState {
   const current = termForDate(now);
   const cur = termIndex(current);
   const rows: Record<string, string[]> = Object.fromEntries([...terms.map((t) => [t.name, [] as string[]]), [RAIL, []]]);
-  const done: string[] = [], grades: Record<string, string> = {}, custom: Record<string, Course> = {};
+  const done: string[] = [], custom: Record<string, Course> = {};
   const real = terms.filter((t) => !t.pre);
   const firstIdx = termIndex(real[0].name);
 
@@ -62,9 +62,7 @@ export function buildPlan(setup: Setup, now: Date): PlanState {
     if (term !== PRE && (!rows[term] || termIndex(term) < firstIdx)) term = PRE;
     if (Object.values(rows).some((l) => l.includes(e.code))) continue;
     rows[term].push(e.code);
-    const g = (e.grade ?? "").toUpperCase();
-    if (g && !IN_PROGRESS.has(g)) grades[e.code] = g;
-    if (term === PRE || termIndex(term) < cur || (g && !IN_PROGRESS.has(g))) done.push(e.code);
+    if (term === PRE || termIndex(term) < cur) done.push(e.code);
   }
   const taken = new Set(Object.values(rows).flat());
   const lastTranscript = Math.max(-1, ...setup.transcript.filter((e) => e.term !== PRE && rows[e.term]).map((e) => termIndex(e.term)));
@@ -128,7 +126,7 @@ export function buildPlan(setup: Setup, now: Date): PlanState {
   }
 
   return {
-    rows, done, summers, honors: [], terms, current, graduation: setup.finish, college: setup.college,
-    programs: programs.map((p) => p.id), custom, grades,
+    rows, done, summers, honors: (setup.honors ?? []).filter((id) => honorsFor(programs.map((p) => p.id)).some((H) => H.id === id)), terms, current, graduation: setup.finish, college: setup.college,
+    programs: programs.map((p) => p.id), custom,
   };
 }

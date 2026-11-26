@@ -7,7 +7,7 @@ const serif = Source_Serif_4({ variable: "--font-serif", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "BUPath",
-  description: "Plan your BU course list, one semester at a time, with your majors, minors and BU Hub requirements side by side.",
+  description: "Plan your BU course list with confidence, meeting the requirements for your major, minors, and the BU Hub with flexibility for electives and study abroad. Brought to you by StuGov IT.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
