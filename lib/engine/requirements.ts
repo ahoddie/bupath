@@ -1,0 +1,387 @@
+/**
+ * Requirement builder: from a student's program choices to the ordered list of
+ * requirement sets the audit and planner take, using the catalog scrape's
+ * layer files (university, HUB, school) and program files.
+ *
+ * Order: majors, home college, other colleges (dual degree), minors, special
+ * programs and 4+1, HUB, university — the priority order `Student.programs`
+ * expects. Every set says which Bulletin year it came from, and combinations
+ * the Bulletin rules out come back as issues.
+ */
+import { policiesFrom, layerForProgramKind, type ProgramFile } from "./adapters";
+import { BU_RULES, type RequirementSet, type RuleNode, type Strm } from "./types";
+
+// ---------------------------------------------------------------- inputs
+
+/** A layer file as in `data/catalog/<year>/requirement_sets/<name>.json`. */
+export interface LayerSetFile {
+  id: string;
+  owner_type: "university" | "hub" | "school";
+  owner_id: string;
+  catalog_year: string;
+  name: string;
+  source_url?: string | null;
+  status?: string;
+  rule_tree: RuleNode | null;
+  policies?: ProgramFile["policies"];
+}
+
+/** Everything the builder reads, across catalog years. */
+export interface RequirementLibrary {
+  layers: LayerSetFile[];
+  programs: ProgramFile[];
+}
+
+export type MajorMode = "double_major" | "dual_degree";
+
+export interface ProgramSelection {
+  /** Bulletin year the student follows, e.g. "2026-2027". */
+  catalogYear: string;
+  /** Home school id as in the scrape ("cas", "questrom", "wheelock"). */
+  college: string;
+  /** Program ids. The first is the primary major; later ones say whether they are a double major or a dual degree (default double major). */
+  majors: { programId: string; mode?: MajorMode }[];
+  minors: string[];
+  /** Honors programs and other special programs. */
+  special?: string[];
+  /** Bachelor's-to-master's program and the first term of the graduate year. */
+  accelerated?: { programId: string; gradStartStrm: Strm };
+}
+
+// ---------------------------------------------------------------- outputs
+
+export type BuildIssueCode =
+  | "PROGRAM_NOT_FOUND"
+  | "PROGRAM_NO_RULES"
+  | "CATALOG_YEAR_FALLBACK"
+  | "LAYER_NOT_FOUND"
+  | "FORBIDDEN_PAIRING"
+  | "MAJOR_MINOR_SAME_FIELD"
+  | "SPECIALIZATION_WITH_ITS_MAJOR"
+  | "DUPLICATE_PROGRAM"
+  | "WRONG_PROGRAM_KIND"
+  | "MAJOR_OUTSIDE_COLLEGE"
+  | "SECOND_COLLEGE_LAYER_ADDED"
+  | "SECOND_COLLEGE_LAYER_SKIPPED"
+  | "ACCELERATED_MAJOR_MISSING";
+
+export interface BuildIssue {
+  code: BuildIssueCode;
+  severity: "error" | "warning" | "info";
+  programs: string[];
+  reason: string;
+}
+
+export interface SetSource {
+  setId: string;
+  name: string;
+  layer: RequirementSet["layer"];
+  /** The Bulletin year the student asked for. */
+  requestedYear: string;
+  /** The Bulletin year the rules came from. */
+  catalogYear: string;
+  sourceUrl?: string;
+  /** Why the set is in the list. */
+  reason: string;
+}
+
+export interface BuiltRequirements {
+  /** In audit priority order. */
+  sets: RequirementSet[];
+  sources: SetSource[];
+  issues: BuildIssue[];
+  /** 128, or 160 for a dual degree. */
+  totalCredits: number;
+  /** For `Student.accelerated`. */
+  accelerated?: { gradSetId: string; gradStartStrm: Strm };
+}
+
+export const DUAL_DEGREE_CREDITS = 160;
+
+// ---------------------------------------------------------------- helpers
+
+const startYear = (y: string) => Number(y.slice(0, 4));
+
+/** The file for the requested year, else the nearest year (a newer Bulletin wins a tie). */
+function pickYear<T extends { catalog_year: string }>(rows: T[], year: string): T | undefined {
+  const exact = rows.find((r) => r.catalog_year === year);
+  if (exact) return exact;
+  return [...rows].sort((a, b) => {
+    const da = Math.abs(startYear(a.catalog_year) - startYear(year));
+    const db = Math.abs(startYear(b.catalog_year) - startYear(year));
+    return da - db || startYear(b.catalog_year) - startYear(a.catalog_year);
+  })[0];
+}
+
+/** "BA in Biology—Neurobiology Specialization" -> "biology"; "Minor in Public Health" -> "public health". */
+export function fieldOf(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[—–].*$/, "")
+    .replace(/\b(specialization|concentration) in .*$/, "")
+    .replace(/^(ba|bs|bfa|bm|bsba|bas|bls|bsed|bsbme|bse|bsce|bsee|bsme|minor|major)\s+(in|of)\s+/, "")
+    .replace(/^bachelor of [a-z ]+ in /, "")
+    .replace(/\s+(minor|major)$/, "")
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Does a forbidden-pairing `other` name this program? */
+function names(other: string, p: ProgramFile): boolean {
+  const o = norm(other);
+  if (!o) return false;
+  if (o === norm(p.program_id) || o === norm(p.name)) return true;
+  // "Public Health minor" vs "Minor in Public Health"
+  const kindWord = /\b(minor|major)\b/.exec(o)?.[1];
+  if (kindWord && (kindWord === "minor") !== (p.kind === "minor")) return false;
+  return fieldOf(other.replace(/\b(minor|major)\b/i, "").trim()) === fieldOf(p.name) && fieldOf(p.name) !== "";
+}
+
+/** Cross-references to other layers ("see hub layer") that the list itself supplies. */
+const LAYER_REFERENCE = /\b(see (the )?\w+ layer|(school|program|hub) layers?\b|any course counting toward the degree|degree program requirements)/i;
+
+function stripReferences(node: RuleNode, test: (n: RuleNode) => boolean): RuleNode | null {
+  if (test(node)) return null;
+  if ("children" in node && Array.isArray(node.children)) {
+    const children = node.children.map((c) => stripReferences(c, test)).filter((c): c is RuleNode => c !== null);
+    if (!children.length && node.type !== "exclusion") return null;
+    return { ...node, children } as RuleNode;
+  }
+  return node;
+}
+
+const isLayerRef = (n: RuleNode) =>
+  (n.type === "pattern" && !!n.filter.free_text && LAYER_REFERENCE.test(n.filter.free_text)) ||
+  // the 128-unit total is counted by the audit itself
+  (n.type === "credits_from" && n.children.every((c) => c.type === "pattern" && !!c.filter.free_text && LAYER_REFERENCE.test(c.filter.free_text)));
+
+/** Nodes limited by `applies_to` to students outside the home school (e.g. "not in a MET degree program"). */
+function dropNotApplicable(node: RuleNode, college: string): RuleNode | null {
+  const applies = (node as { applies_to?: string }).applies_to;
+  if (applies && new RegExp(`\\bnot in a ${college}\\b`, "i").test(applies)) return null;
+  if ("children" in node && Array.isArray(node.children)) {
+    const children = node.children.map((c) => dropNotApplicable(c, college)).filter((c): c is RuleNode => c !== null);
+    return { ...node, children } as RuleNode;
+  }
+  return node;
+}
+
+const SCHOOL_ALIASES: Record<string, string> = { qst: "questrom", wed: "wheelock", sar: "sar" };
+const schoolKey = (s: string) => SCHOOL_ALIASES[s.toLowerCase()] ?? s.toLowerCase();
+
+// ---------------------------------------------------------------- builder
+
+export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary): BuiltRequirements {
+  const issues: BuildIssue[] = [];
+  const sources: SetSource[] = [];
+  const year = sel.catalogYear;
+  const college = schoolKey(sel.college);
+
+  const programRows = (id: string) => lib.programs.filter((p) => p.program_id === id);
+  const layerRows = (type: LayerSetFile["owner_type"], owner?: string) =>
+    lib.layers.filter((l) => l.owner_type === type && (owner === undefined || schoolKey(l.owner_id) === owner));
+
+  const fallbackNote = (name: string, got: string, ids: string[]) => {
+    if (got === year) return;
+    issues.push({
+      code: "CATALOG_YEAR_FALLBACK",
+      severity: "warning",
+      programs: ids,
+      reason: `BUPath has the ${got} Bulletin for ${name}, not ${year}, so its ${got} requirements are used`,
+    });
+  };
+
+  // ---- programs
+  type Chosen = { file: ProgramFile; role: "major" | "minor" | "special" | "accelerated"; mode?: MajorMode };
+  const chosen: Chosen[] = [];
+  const seenIds = new Set<string>();
+  const take = (id: string, role: Chosen["role"], mode?: MajorMode) => {
+    if (seenIds.has(id)) {
+      issues.push({ code: "DUPLICATE_PROGRAM", severity: "error", programs: [id], reason: `${id} is selected more than once` });
+      return;
+    }
+    seenIds.add(id);
+    const file = pickYear(programRows(id), year);
+    if (!file) {
+      issues.push({ code: "PROGRAM_NOT_FOUND", severity: "error", programs: [id], reason: `No Bulletin year in BUPath's catalog lists ${id}` });
+      return;
+    }
+    fallbackNote(file.name, file.catalog_year, [id]);
+    if (!file.rule_tree) {
+      issues.push({
+        code: "PROGRAM_NO_RULES",
+        severity: "error",
+        programs: [id],
+        reason: `${file.name} (${file.catalog_year}) has no requirement list in BUPath yet, so it is left out of the audit`,
+      });
+      return;
+    }
+    const kindOk =
+      role === "major" ? ["major", "concentration", "specialization"].includes(file.kind)
+      : role === "minor" ? file.kind === "minor"
+      : role === "accelerated" ? file.kind === "accelerated"
+      : true;
+    if (!kindOk)
+      issues.push({ code: "WRONG_PROGRAM_KIND", severity: "warning", programs: [id], reason: `${file.name} is a ${file.kind}, chosen as a ${role}` });
+    chosen.push({ file, role, mode });
+  };
+  sel.majors.forEach((m, i) => take(m.programId, "major", i === 0 ? undefined : (m.mode ?? "double_major")));
+  sel.minors.forEach((m) => take(m, "minor"));
+  (sel.special ?? []).forEach((m) => take(m, "special"));
+  if (sel.accelerated) take(sel.accelerated.programId, "accelerated");
+
+  const majors = chosen.filter((c) => c.role === "major");
+  const primary = majors[0];
+  if (primary && schoolKey(primary.file.school_id) !== college)
+    issues.push({
+      code: "MAJOR_OUTSIDE_COLLEGE",
+      severity: "warning",
+      programs: [primary.file.program_id],
+      reason: `${primary.file.name} is offered by ${primary.file.school_id.toUpperCase()}, not the home college ${college.toUpperCase()}`,
+    });
+
+  // ---- combination rules
+  for (const a of chosen)
+    for (const p of a.file.policies ?? []) {
+      if (p.kind !== "forbidden_pairing" || typeof p.value?.other !== "string") continue;
+      for (const b of chosen)
+        if (b !== a && names(p.value.other as string, b.file))
+          issues.push({
+            code: "FORBIDDEN_PAIRING",
+            severity: "error",
+            programs: [a.file.program_id, b.file.program_id],
+            reason: `${a.file.name} and ${b.file.name} cannot be combined. Bulletin: "${p.text}"`,
+          });
+    }
+  for (const m of majors)
+    for (const n of chosen.filter((c) => c.role === "minor"))
+      if (fieldOf(m.file.name) && fieldOf(m.file.name) === fieldOf(n.file.name))
+        issues.push({
+          code: "MAJOR_MINOR_SAME_FIELD",
+          severity: "warning",
+          programs: [m.file.program_id, n.file.program_id],
+          reason: `${m.file.name} and ${n.file.name} are in the same field; BU minors are meant to sit outside the major, and the university needs 12 units unique to each minor`,
+        });
+  for (const s of majors.filter((c) => c.file.kind === "specialization" || c.file.kind === "concentration"))
+    for (const m of majors)
+      if (m !== s && m.file.kind === "major" && m.file.school_id === s.file.school_id && fieldOf(m.file.name) === fieldOf(s.file.name) && m.file.degree === s.file.degree)
+        issues.push({
+          code: "SPECIALIZATION_WITH_ITS_MAJOR",
+          severity: "error",
+          programs: [m.file.program_id, s.file.program_id],
+          reason: `${s.file.name} already includes the requirements of ${m.file.name}; choose one of them`,
+        });
+
+  // ---- sets
+  const sets: RequirementSet[] = [];
+  const add = (set: RequirementSet, catalogYear: string, reason: string) => {
+    sets.push(set);
+    sources.push({ setId: set.id, name: set.name, layer: set.layer, requestedYear: year, catalogYear, sourceUrl: set.sourceUrl, reason });
+  };
+  const fromProgram = (f: ProgramFile, layer: RequirementSet["layer"]): RequirementSet => ({
+    id: `${f.program_id}@${f.catalog_year}`,
+    layer,
+    name: f.name,
+    tree: f.rule_tree!,
+    policies: policiesFrom(f.policies, f.bulletin_url),
+    sourceUrl: f.bulletin_url ?? undefined,
+  });
+  const layerSet = (l: LayerSetFile, layer: RequirementSet["layer"]): RequirementSet | null => {
+    let tree: RuleNode | null = l.rule_tree;
+    if (tree) tree = stripReferences(tree, isLayerRef);
+    if (tree) tree = dropNotApplicable(tree, college);
+    return {
+      id: l.id,
+      layer,
+      name: l.name,
+      tree: tree ?? { type: "all_of", children: [] },
+      policies: policiesFrom(l.policies, l.source_url),
+      sourceUrl: l.source_url ?? undefined,
+    };
+  };
+  const addLayer = (type: LayerSetFile["owner_type"], owner: string | undefined, layer: RequirementSet["layer"], label: string, reason: string) => {
+    const l = pickYear(layerRows(type, owner), year);
+    if (!l) {
+      issues.push({ code: "LAYER_NOT_FOUND", severity: "warning", programs: [owner ?? type], reason: `BUPath has no ${label} requirements for any Bulletin year` });
+      return;
+    }
+    fallbackNote(label, l.catalog_year, [l.id]);
+    add(layerSet(l, layer)!, l.catalog_year, reason);
+  };
+
+  for (const m of majors)
+    add(
+      fromProgram(m.file, layerForProgramKind(m.file.kind)),
+      m.file.catalog_year,
+      m === primary ? "primary major" : m.mode === "dual_degree" ? "second degree's major" : "second major",
+    );
+
+  addLayer("school", college, "college", `${college.toUpperCase()} college`, `home college (${college.toUpperCase()})`);
+
+  let totalCredits = BU_RULES.totalCredits;
+  const otherSchools = new Set<string>();
+  for (const m of majors.slice(1)) {
+    const school = schoolKey(m.file.school_id);
+    if (school === college || otherSchools.has(school)) continue;
+    const policySays = (m.file.policies ?? []).some((p) => p.kind === "second_major_college_layer");
+    if (m.mode === "dual_degree" || policySays) {
+      otherSchools.add(school);
+      addLayer("school", school, "college", `${school.toUpperCase()} college`, m.mode === "dual_degree" ? `dual degree in ${school.toUpperCase()}` : `the Bulletin applies ${school.toUpperCase()}'s college requirements to this second major`);
+      issues.push({
+        code: "SECOND_COLLEGE_LAYER_ADDED",
+        severity: "info",
+        programs: [m.file.program_id],
+        reason:
+          m.mode === "dual_degree"
+            ? `A dual degree with ${m.file.name} adds ${school.toUpperCase()}'s college requirements and raises the total to ${DUAL_DEGREE_CREDITS} units`
+            : `${m.file.name} brings ${school.toUpperCase()}'s college requirements with it`,
+      });
+      if (m.mode === "dual_degree") totalCredits = DUAL_DEGREE_CREDITS;
+    } else {
+      issues.push({
+        code: "SECOND_COLLEGE_LAYER_SKIPPED",
+        severity: "info",
+        programs: [m.file.program_id],
+        reason: `As a double major, ${m.file.name} counts toward the ${college.toUpperCase()} degree, so ${school.toUpperCase()}'s college requirements stay out; a dual degree would add them and 160 units`,
+      });
+    }
+  }
+
+  for (const n of chosen.filter((c) => c.role === "minor")) add(fromProgram(n.file, "minor"), n.file.catalog_year, "minor");
+  for (const s of chosen.filter((c) => c.role === "special")) add(fromProgram(s.file, "special"), s.file.catalog_year, "special program");
+
+  let accelerated: BuiltRequirements["accelerated"];
+  const acc = chosen.find((c) => c.role === "accelerated");
+  if (acc && sel.accelerated) {
+    // The undergraduate half ("Complete the BA in Economics") is the major already in the list.
+    const ugRef = (n: RuleNode) => n.type === "pattern" && !!n.filter.free_text && /^complete the (ba|bs|bachelor)/i.test(n.filter.free_text);
+    const refs: string[] = [];
+    const collect = (n: RuleNode) => {
+      if (ugRef(n) && n.type === "pattern") refs.push(n.filter.free_text!.replace(/^complete the /i, ""));
+      if ("children" in n && Array.isArray(n.children)) n.children.forEach(collect);
+    };
+    collect(acc.file.rule_tree!);
+    for (const ref of refs)
+      if (!majors.some((m) => norm(m.file.name).startsWith(norm(ref)) || norm(ref).startsWith(norm(m.file.name))))
+        issues.push({
+          code: "ACCELERATED_MAJOR_MISSING",
+          severity: "error",
+          programs: [acc.file.program_id],
+          reason: `${acc.file.name} builds on the ${ref}, which is not among the chosen majors`,
+        });
+    const set = fromProgram(acc.file, "special");
+    set.tree = stripReferences(set.tree, ugRef) ?? { type: "all_of", children: [] };
+    set.graduateStartStrm = sel.accelerated.gradStartStrm;
+    add(set, acc.file.catalog_year, "bachelor's-to-master's graduate requirements");
+    accelerated = { gradSetId: set.id, gradStartStrm: sel.accelerated.gradStartStrm };
+  }
+
+  addLayer("hub", undefined, "hub", "BU Hub", "BU Hub, required of every bachelor's student");
+  addLayer("university", undefined, "university", "university-wide", "university-wide bachelor's rules");
+
+  return { sets, sources, issues, totalCredits, accelerated };
+}

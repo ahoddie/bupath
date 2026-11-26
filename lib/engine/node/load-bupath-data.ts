@@ -5,7 +5,8 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { courseFromRow, offeringHistoryFromSections, type CourseRow, type SectionRow, type TermRow } from "../adapters";
+import { courseFromRow, offeringHistoryFromSections, type CourseRow, type ProgramFile, type SectionRow, type TermRow } from "../adapters";
+import type { LayerSetFile, RequirementLibrary } from "../requirements";
 import type { Catalog, OfferingHistory } from "../types";
 
 export const DEFAULT_DATA_DIR = process.env.BUPATH_DATA ?? "/Users/allegra/Desktop/bupath-data/data";
@@ -32,4 +33,23 @@ export function loadCatalog(dataDir = DEFAULT_DATA_DIR): Catalog | null {
   const p = join(dataDir, "catalog", "courses_all.json");
   if (!existsSync(p)) return null;
   return new Map(readJson<CourseRow[]>(p).map((r) => [r.code, courseFromRow(r)]));
+}
+
+/** Layer and program files for every catalog year under data/catalog/<year>/. */
+export function loadRequirementLibrary(dataDir = DEFAULT_DATA_DIR): RequirementLibrary {
+  const root = join(dataDir, "catalog");
+  const lib: RequirementLibrary = { layers: [], programs: [] };
+  if (!existsSync(root)) return lib;
+  for (const year of readdirSync(root).filter((y) => /^\d{4}-\d{4}$/.test(y)).sort()) {
+    const sets = join(root, year, "requirement_sets");
+    if (existsSync(sets))
+      for (const f of readdirSync(sets).filter((x) => x.endsWith(".json")).sort()) lib.layers.push(readJson<LayerSetFile>(join(sets, f)));
+    const progs = join(root, year, "programs");
+    if (existsSync(progs))
+      for (const f of readdirSync(progs).filter((x) => x.endsWith(".json")).sort()) {
+        const p = readJson<ProgramFile>(join(progs, f));
+        lib.programs.push({ ...p, catalog_year: p.catalog_year ?? year });
+      }
+  }
+  return lib;
 }

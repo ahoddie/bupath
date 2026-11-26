@@ -10,6 +10,8 @@ result carries its reason.
 types.ts       shared types (courses, rule trees, history, preferences, plans)
 terms.ts       term codes and term arithmetic
 rules.ts       course matching, pattern filters, prerequisite evaluation
+requirements.ts program choices -> ordered requirement sets, with combination rules
+validate-input.ts checks on what students enter, before the audit runs
 flow.ts        min-cost flow solver used by the audit
 audit.ts       credit math and degree audit
 capacity.ts    credit check: do the programs fit in the remaining terms?
@@ -342,8 +344,99 @@ term, and `reason`:
 | `MAJOR_CAP_EXCEEDED` | warning | more than 3 major courses in one term |
 | `TERM_MIX_OFF` | info | a term 3 or more courses away from the usual mix |
 
+## requirements.ts — requirement builder
+
+`buildRequirements(selection, library)` turns a student's program choices
+into the requirement sets the audit, credit check and planner take.
+`selection` names the Bulletin year, the home college, the majors (the first is
+the primary; later ones are a `double_major` or a `dual_degree`), minors,
+special programs (honors) and an optional bachelor's-to-master's program with
+its first graduate term. `library` holds the scrape's layer files
+(`catalog/<year>/requirement_sets/`) and program files
+(`catalog/<year>/programs/`); `node/load-bupath-data.ts` reads them with
+`loadRequirementLibrary()`.
+
+The sets come back in audit priority order: majors, the home college, any
+dual-degree college, minors, special programs, the 4+1 graduate set, the HUB
+and the university layer. `sources` says, for each set, which Bulletin year it
+came from and why it is in the list. `totalCredits` is 128, or 160 with a dual
+degree; `accelerated` goes straight into `Student.accelerated`.
+
+- **Bulletin year.** Each file comes from the requested year when BUPath has
+  it, otherwise from the nearest year (the newer one on a tie), with a
+  `CATALOG_YEAR_FALLBACK` warning naming both years.
+- **Second majors.** A double major counts toward the home degree, so the
+  other school's college layer stays out (`SECOND_COLLEGE_LAYER_SKIPPED`).
+  A dual degree adds that school's layer and raises the total to 160 units
+  (`SECOND_COLLEGE_LAYER_ADDED`). A program with a
+  `second_major_college_layer` policy brings its college layer either way.
+- **4+1.** The graduate set keeps only the graduate half of the program: its
+  "Complete the BA in …" line is the major already in the list, and
+  `ACCELERATED_MAJOR_MISSING` fires when that major isn't chosen.
+- **Layer files.** Cross-references that the list itself supplies ("see hub
+  layer", the 128-unit total the audit counts) are dropped, and so are nodes
+  whose `applies_to` excludes the student's own school (the MET exclusion for
+  MET students).
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `PROGRAM_NOT_FOUND` | error | no Bulletin year lists the program |
+| `PROGRAM_NO_RULES` | error | the program has no requirement list yet; it is left out |
+| `CATALOG_YEAR_FALLBACK` | warning | rules come from another Bulletin year |
+| `LAYER_NOT_FOUND` | warning | no university, HUB or college file for any year |
+| `FORBIDDEN_PAIRING` | error | the Bulletin rules out the combination (quoted) |
+| `MAJOR_MINOR_SAME_FIELD` | warning | a major and a minor in the same field |
+| `SPECIALIZATION_WITH_ITS_MAJOR` | error | a specialization chosen alongside the major it includes |
+| `DUPLICATE_PROGRAM` | error | the same program chosen twice |
+| `WRONG_PROGRAM_KIND` | warning | e.g. a minor chosen as a major |
+| `MAJOR_OUTSIDE_COLLEGE` | warning | the primary major belongs to another school |
+| `SECOND_COLLEGE_LAYER_ADDED` / `_SKIPPED` | info | how a second major's school was handled |
+| `ACCELERATED_MAJOR_MISSING` | error | the 4+1's undergraduate major isn't chosen |
+
+## validate-input.ts — input checks
+
+`validateInput({ catalog, student, now, leaves?, offeringHistory?, abroadPrograms?, plan?, transferStudent? })`
+checks what a student entered before anything else runs. `now` is the current
+term and `leaves` lists fall or spring terms on leave. Issues are sorted
+errors first, each with `code`, `severity`, `courses`, term and `reason`:
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `INVALID_TERM` | error | a term code that is not a BU term |
+| `TERM_BEFORE_ENTRY` | error | a BU course before the entry term |
+| `TERM_GAP` | warning | a fall or spring with no courses, no leave and no abroad term |
+| `TERMS_OUT_OF_ORDER` | info / error | history listed out of order (info); plan terms out of order (error) |
+| `FUTURE_TERM_COMPLETED` | error / warning | completed in a future term (error) or the current one (warning) |
+| `PAST_TERM_IN_PROGRESS` | warning | a past term still marked in progress |
+| `CREDITS_INVALID` | error | negative or non-numeric credits |
+| `CREDITS_DIFFER_FROM_CATALOG` | warning | credits outside the Bulletin's value or range |
+| `TERM_CREDITS_IMPOSSIBLE` | error / warning | over 24 in a term or 12 in a summer session; 0 in a term with courses |
+| `TOTAL_CREDITS_IMPLAUSIBLE` | warning | more than 200 credits in all |
+| `EXTERNAL_CREDIT_OVER_LIMIT` | warning | AP, IB and transfer over 60 units (68 for transfer students) |
+| `DUPLICATE_ENTRY` | error / warning | the same course twice in a term (error) or in two terms when not repeatable (warning) |
+| `CROSS_LISTED_TWICE` | warning | both halves of a cross-listing |
+| `COURSE_NOT_IN_CATALOG` | warning | a BU course the catalog doesn't have |
+| `COURSE_NOT_IN_CATALOG_YEAR` | info | not in that year's Bulletin |
+| `NOT_OFFERED_THAT_TERM` | warning / info | no section in that term's schedule (warning); never runs in that season (info) |
+| `PREREQ_MISSING_FROM_HISTORY` | warning | a completed course whose prerequisite isn't in the history before it |
+| `GRADUATION_TARGET_INVALID` | error | a target other than 3, 3.5 or 4 years |
+| `GRADUATION_TARGET_PAST` | error | the target term has already gone by |
+| `GRADUATION_TARGET_UNREACHABLE` | warning / error | the credits still needed don't fit at this load (warning) or even at overload with summers (error) |
+| `ABROAD_TERMS_OVERLAP` | error | two programs in one term |
+| `ABROAD_TERM_PAST` | warning | an abroad term already past |
+| `ABROAD_SEASON_MISMATCH` | warning | the program doesn't run that season |
+| `ABROAD_PROGRAM_UNKNOWN` | warning | BUPath has no such program |
+| `LOAD_INVALID` | error | a load other than 3, 4 or overload |
+| `LOAD_CONFLICT` | warning / info | locked or planned courses past the load, summer courses with summers off, overload on with no term past 18 |
+| `LOCKED_IN_PAST` | warning | a locked course in a past term |
+
 ## Open points
 
+- `buildRequirements` returns 160 for a dual degree; the planner and schedule
+  checks still count toward `BU_RULES.totalCredits` (128) until that total is
+  threaded through them (the audit already takes `options.totalCredits`).
+- The university's 12-units-unique-to-each-minor rule travels as a policy;
+  the audit does not enforce it yet.
 - The term mix is one table for every school today; per-school rows (for
   example Questrom or ENG terms that run heavier in the major) go in
   `DEFAULT_MIX.bySchool` once the numbers are settled.
