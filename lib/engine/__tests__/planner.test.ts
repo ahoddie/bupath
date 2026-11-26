@@ -193,3 +193,32 @@ describe("planner", () => {
     expect(termOf(rr, "CAS CS 361E")).toBeUndefined();
   });
 });
+
+describe("planner load balancing", () => {
+  const counts = (r: ReturnType<typeof planDegree>) =>
+    r.plan.terms.filter((t) => !parseStrm(t.strm).season.startsWith("summer")).map((t) => t.items.filter((i) => i.credits > 0).length);
+
+  it("plans fall and spring at four courses when overload is on and four fit", () => {
+    const r = planDegree({ catalog: cat, student: student({ load: "overload" }), startStrm: "2268", offering });
+    expect(Math.max(...counts(r))).toBeLessThanOrEqual(4);
+    expect(r.audit.credits.total).toBeGreaterThanOrEqual(128);
+  });
+
+  it("keeps free electives at the standard load and places required courses first", () => {
+    const r = planDegree({ catalog: cat, student: student({ load: "overload" }), startStrm: "2268", offering });
+    for (const t of r.plan.terms) {
+      const required = t.items.filter((i) => i.code).length;
+      const electives = t.items.filter((i) => i.placeholder === "Free elective").length;
+      if (electives) expect(required + electives).toBeLessThanOrEqual(4);
+    }
+  });
+});
+
+describe("class standing lists", () => {
+  it("reads 'sophomore, junior, or senior standing' as sophomore standing", async () => {
+    const { evalPrereq } = await import("../rules");
+    const tree = { type: "condition", condition: "standing", value: "sophomore, junior, or senior" } as const;
+    expect(evalPrereq(tree, { catalog: cat, done: new Set(), creditsEarned: 40 }).met).toBe(true);
+    expect(evalPrereq(tree, { catalog: cat, done: new Set(), creditsEarned: 20 }).met).toBe(false);
+  });
+});

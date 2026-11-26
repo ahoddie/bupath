@@ -145,7 +145,9 @@ export interface PrereqResult {
 
 function standingWanted(value: unknown): keyof typeof STANDING_RANK | null {
   const s = String(value ?? "").toLowerCase();
-  for (const k of ["senior", "junior", "sophomore", "freshman"] as const) if (s.includes(k)) return k;
+  // "junior or senior standing": the lowest listed standing is enough
+  if (/first-year|freshman/.test(s)) return "freshman";
+  for (const k of ["sophomore", "junior", "senior"] as const) if (s.includes(k)) return k;
   return null;
 }
 

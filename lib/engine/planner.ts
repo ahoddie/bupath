@@ -533,18 +533,31 @@ export function planDegree(input: PlannerInput): PlannerResult {
 
   const creditsIn = (t: TermSlot) => t.items.reduce((s, i) => s + i.credits, 0);
   const countIn = (t: TermSlot) => t.items.filter((i) => i.credits > 0).length;
+  // fall and spring terms plan at the standard load; overload room opens only
+  // when a required course has no other term (stretch), and electives never use it
+  const stretchable = (t: TermSlot) => t.kind === "regular" || t.kind === "extra";
+  const stdCourses = (t: TermSlot) => (stretchable(t) ? Math.min(t.maxCourses, BU_RULES.standardCourses) : t.maxCourses);
+  const stdCredits = (t: TermSlot) => (stretchable(t) ? Math.min(t.maxCredits, BU_RULES.overloadLine) : t.maxCredits);
+  let stretch = false;
+  const capCourses = (t: TermSlot) => (stretch ? t.maxCourses : stdCourses(t));
+  const capCredits = (t: TermSlot) => (stretch ? t.maxCredits : stdCredits(t));
   const hasRoom = (t: TermSlot, codes: string[]) =>
-    countIn(t) + codes.filter((c) => cr(c) > 0).length <= t.maxCourses &&
-    creditsIn(t) + codes.reduce((s, c) => s + cr(c), 0) <= t.maxCredits;
+    countIn(t) + codes.filter((c) => cr(c) > 0).length <= capCourses(t) &&
+    creditsIn(t) + codes.reduce((s, c) => s + cr(c), 0) <= capCredits(t);
   const doneBefore = (strm: Strm) => {
     const s = new Set(history.filter((r) => !r.strm || r.strm < strm).map((r) => r.code));
     let credits = history.filter((r) => !r.strm || r.strm < strm).reduce((x, r) => x + creditsOf(r.code, catalog, r.credits), 0);
+    // fall, spring and abroad terms count at their full load: free electives fill them later
     for (const t of allTerms())
-      if (t.strm < strm)
+      if (t.strm < strm) {
+        let here = 0;
         for (const i of t.items) {
           if (i.code) s.add(i.code);
-          credits += i.credits;
+          here += i.credits;
         }
+        const full = t.kind === "abroad" ? t.maxCredits : stretchable(t) ? Math.min(stdCredits(t), stdCourses(t) * cpc) : 0;
+        credits += Math.max(here, full);
+      }
     return { done: s, credits };
   };
   const prereqOk = (code: string, strm: Strm) => {
@@ -714,10 +727,23 @@ export function planDegree(input: PlannerInput): PlannerResult {
       }
     }
 
-    for (let i = 1; i < TIERS.length; i++) {
-      const t = best(TIERS[i]);
-      if (!t) continue;
-      const tier = TIERS[i];
+    // relax the rules one tier at a time; past the standard load only once every tier is full
+    const relaxed = (): { t: TermSlot; tier: Tier } | null => {
+      for (let i = 1; i < TIERS.length; i++) {
+        const t = best(TIERS[i]);
+        if (t) return { t, tier: TIERS[i] };
+      }
+      return null;
+    };
+    let pick = relaxed();
+    if (!pick && prefs.load === "overload") {
+      stretch = true;
+      const t = best(TIERS[0]);
+      pick = t ? { t, tier: TIERS[0] } : relaxed();
+      stretch = false;
+    }
+    if (pick) {
+      const { t, tier } = pick;
       let extra = "";
       if (!tier.cap && !capOk(code, t)) {
         flags.push({ code: "MAJOR_CAP_RELAXED", courses: [code], strm: t.strm, reason: `${code} goes over ${mix.maxMajor} major courses in ${termLabel(t.strm)}: no other term works` });
@@ -791,7 +817,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const regularUg = () => ugTerms().filter((t) => t.kind === "regular" || t.kind === "extra");
   for (;;) {
     if (ugCredits() >= BU_RULES.totalCredits) break;
-    const open = regularUg().filter((t) => countIn(t) < t.maxCourses && creditsIn(t) + cpc <= t.maxCredits);
+    let open = regularUg().filter((t) => countIn(t) < stdCourses(t) && creditsIn(t) + cpc <= stdCredits(t));
+    if (!open.length) open = regularUg().filter((t) => countIn(t) < t.maxCourses && creditsIn(t) + cpc <= t.maxCredits);
     if (!open.length) break;
     open.sort(
       (x, y) =>
@@ -810,7 +837,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
     const t = addExtraTerm();
     if (!t) break;
     flags.push({ code: "PAST_TARGET", courses: [], strm: t.strm, reason: `Credits reach ${BU_RULES.totalCredits} only after ${termLabel(target)}` });
-    while (ugCredits() < BU_RULES.totalCredits && countIn(t) < t.maxCourses)
+    while (ugCredits() < BU_RULES.totalCredits && countIn(t) < stdCourses(t))
       addPlaceholder(t, "Free elective", cpc, `Counts toward the ${BU_RULES.totalCredits} credits you need.`);
   }
 
@@ -821,7 +848,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
   for (const t of ugTerms()) {
     if (!gradStrm || t.strm > gradStrm || t.kind === "summer" || t.kind === "abroad") continue;
     while (creditsIn(t) < BU_RULES.fullTimeCredits && countIn(t) < t.maxCourses)
-      addPlaceholder(t, "Free elective", cpc, `Keeps ${termLabel(t.strm)} at full time (${BU_RULES.fullTimeCredits} credits); term mix: elective-or-minor slot`);
+      addPlaceholder(t, "Free elective", cpc, `Keeps ${termLabel(t.strm)} full time.`);
   }
 
   const outTerms: PlanTerm[] = [...ugTerms().filter((t) => !gradStrm || t.strm <= gradStrm), ...gradTerms]

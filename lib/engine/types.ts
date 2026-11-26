@@ -404,6 +404,7 @@ export interface DegreeRules {
   totalCredits: number;
   fullTimeCredits: number;
   overloadLine: number;
+  standardCourses: number;
   creditsPerCourse: number;
   summerCoursesPerSession: number;
 }
@@ -412,6 +413,7 @@ export const BU_RULES: DegreeRules = {
   totalCredits: 128,
   fullTimeCredits: 12,
   overloadLine: 18,
+  standardCourses: 4,
   creditsPerCourse: 4,
   summerCoursesPerSession: 2,
 };
