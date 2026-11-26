@@ -83,6 +83,8 @@ export function PlanView() {
   const tracedItem = (it: UiItem) => !!hl && (it.for.some((f) => f.setId === hl) || (!!it.code && countsToward(plan.audit, it.code).some((c) => c.setId === hl)));
   const tracedCode = (code: string) => !!hl && countsToward(plan.audit, code).some((c) => c.setId === hl);
 
+  /** How far a press may wander and still count as a tap, in CSS pixels. */
+  const TAP_SLOP = 8;
   /* A mouse drags after a small move. A finger taps to open, swipes to scroll, and holds to pick a course up. */
   function onRowDown(e: RPointerEvent<HTMLElement>, id: string, from: Where) {
     if (e.button !== 0) return;
@@ -100,15 +102,18 @@ export function PlanView() {
       dragRef.current = d;
       setDrag(d);
     };
+    // one drag update per frame, however fast the pointer reports
+    let frame = 0;
     const move = (ev: PointerEvent) => {
       x = ev.clientX; y = ev.clientY;
       const far = Math.hypot(x - sx, y - sy);
-      if (!armed) { if (far > 8) end(); return; } // a swipe before the hold: let the page scroll
-      if (!started && far < 5) return;
-      place(x, y);
+      if (!armed) { if (far > TAP_SLOP) end(); return; } // a swipe before the hold: let the page scroll
+      if (!started && far < TAP_SLOP) return;
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(x, y); });
     };
     const end = () => {
       clearTimeout(hold);
+      cancelAnimationFrame(frame);
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
       removeEventListener("pointercancel", end);
@@ -117,10 +122,12 @@ export function PlanView() {
       dragRef.current = null;
       setDrag(null);
     };
-    const up = () => {
-      const d = dragRef.current, moved = started;
+    const up = (ev: PointerEvent) => {
+      const d = dragRef.current;
+      // a press that ends where it began is a tap, even after a slow press picked the course up
+      const tap = !started || (Math.hypot(ev.clientX - sx, ev.clientY - sy) < TAP_SLOP && (!d?.to || d.to === d.from));
       end();
-      if (!moved) { setSel((cur) => (cur === id ? null : id)); return; }
+      if (tap) { setSel((cur) => (cur === id ? null : id)); return; }
       if (d?.to && d.to !== d.from) {
         dropRect.current = { id, left: d.x - d.ox, top: d.y - d.oy };
         setPlan((st) => moveItem(st, id, d.to!));
@@ -458,6 +465,7 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
       )}
       {item.code && hub.length > 0 && <><h5>BU Hub</h5><HubUnits units={hub} counted={hubCounted(plan, item.code)} /></>}
       {item.code && where !== RAIL && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
+      {item.code && where !== RAIL && <ElectiveAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
       {!item.code && (
         <>
           <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose course" : "Fill this slot"}</h5>
@@ -496,6 +504,33 @@ function HubAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; item: 
           {list.map((a) => (
             <li key={a.code}>
               <span className="alt-t"><span className="code">{a.code}</span> {a.title}<span className="sm mu"> · {a.units.map(hubName).join(", ")} · {pct(a.probability)} chance</span></span>
+              <button className="btn s q" aria-label={`Swap in ${a.code}`}
+                onClick={() => { setPlan((st) => addCourse(st, { code: a.code, credits: a.credits, title: a.title }, strm, item.id)); onSwap(); }}>Swap</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** A course chosen for an elective or a choice in a major, minor or college requirement: the other courses it accepts that BU likely runs that term. */
+function ElectiveAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; item: UiItem; strm: Strm; onSwap: () => void }) {
+  const { setup } = useApp() as { setup: Setup };
+  const counted = countsToward(plan.audit, item.code!).filter((c) => c.layer !== "university" && c.layer !== "hub");
+  const r = useAsync(counted.length ? `${item.code}|${strm}|${plan.checkedKey ?? plan.rev}|elective` : null, (signal) =>
+    api.electiveAlternatives({ student: toStudent(setup), plan: toEnginePlan(plan), code: item.code!, strm }, signal));
+  if (!counted.length) return null;
+  const list = r.data?.alternatives ?? [];
+  if (!r.loading && !r.error && !list.length) return null;
+  return (
+    <>
+      <h5>{r.data?.requirement ? `Other choices for ${r.data.requirement.replace(/^The /, "the ")}` : `Other choices for ${termLabel(strm)}`}</h5>
+      {r.error ? <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote> : r.loading && !r.data ? <Loading>Finding other choices</Loading> : (
+        <ul className="alts hub-alts">
+          {list.map((a) => (
+            <li key={a.code}>
+              <span className="alt-t"><span className="code">{a.code}</span> {a.title}<span className="sm mu"> · {pct(a.probability)} chance in {termLabel(strm)}{a.keepsHub ? "" : " · leaves a Hub unit to fill"}</span></span>
               <button className="btn s q" aria-label={`Swap in ${a.code}`}
                 onClick={() => { setPlan((st) => addCourse(st, { code: a.code, credits: a.credits, title: a.title }, strm, item.id)); onSwap(); }}>Swap</button>
             </li>

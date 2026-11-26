@@ -239,7 +239,19 @@ returns `{ plan, audit }`.
    is re-run after each layer, so HUB gaps account for what the major covers.
    Prerequisites and corequisites are added until closed (for a choice, the
    option needing the fewest new courses). Unreadable requirements become
-   "To confirm with an advisor" placeholders.
+   "To confirm with an advisor" placeholders; an unreadable check on courses
+   counted elsewhere ("one premodern history course") adds none.
+   - **HUB** units are filled as a set (`hubCover`): a search for the fewest
+     courses that cover every open unit, since a course counts toward each
+     unit it carries. Ties go to `hubPref`: offered often, no prerequisites to
+     add, in a department the student's own programs name, intro level, and
+     no Bulletin timing rule of its own (a majors' workshop or a capstone).
+     Language courses come only in a language the student already takes.
+   - A cap inside a list (`max_from`, "at most one from outside MO") limits
+     the picks made under it (`OpenSlot.capFor`).
+   - A pattern with too few courses below 500 also takes 500-level ones.
+   - A numbered CGS core course (103, 104, 201, 202) is picked only as part
+     of the student's own core.
 2. **Place.** Locked courses stay where the student put them. The rest go in
    topological order (prerequisites first; must-take, then the longest
    prerequisite chains, then lower course numbers). For each course every
@@ -260,9 +272,17 @@ returns `{ plan, audit }`.
      timing (`TIMING_RELAXED`), then the threshold
      (`LOW_OFFERING_PROBABILITY`). Before relaxing, a swap with a course
      that can move to another fitting term is tried, re-flowing that
-     course's dependents. If nothing fits, a term past the target opens
-     (`PAST_TARGET`). Graduate-set courses of a 4+1 go in the linked
-     graduate year.
+     course's dependents; CGS core courses stay in their terms. If nothing
+     fits, a term past the target opens (`PAST_TARGET`). Graduate-set
+     courses of a 4+1 go in the linked graduate year.
+   - **Topological order** places HUB and elective picks with a prerequisite
+     after the major's chains unless a major course needs them.
+   - **Repair.** Once everything is placed, each course in an added term
+     tries a regular term again, moving up to four other courses along a
+     chain to make room (every move keeps prerequisites, timing and the
+     offering threshold). An added term left empty goes away with its notes.
+   - **Repeats.** A course a program lists for several terms takes its next
+     copy in a regular or added term with room.
 3. **Fill.** Abroad terms get a coursework placeholder for the program's
    credits; free electives fill terms toward 128, each in the term with the
    fewest elective-or-minor courses (then the fewest courses, then the
@@ -443,14 +463,15 @@ errors first, each with `code`, `severity`, `courses`, term and `reason`:
 | `LOAD_INVALID` | error | a load other than 3, 4 or overload |
 | `LOAD_CONFLICT` | warning / info | locked or planned courses past the load, summer courses with summers off, overload on with no term past 18 |
 | `LOCKED_IN_PAST` | warning | a locked course in a past term |
-| `CGS_FALL_ENTRY` | warning | a CGS student entering in the fall; the core starts the next spring |
+| `CGS_FALL_ENTRY` | warning | a CGS student entering in the fall; the core starts the next spring, and the plan starts there too |
 
 ## cgs.ts — College of General Studies
 
 CGS students start in January, take the two-year CGS core, and finish their
 degree in the school they continue into. `selection.cgs: true` says so; then
 `selection.college` is that continuing school and the majors and minors are
-its programs.
+its programs. An entry term in the fall moves to the January after it
+(`studentOf` in `service.ts`), so the plan starts with the CGS spring term.
 
 - **Requirement sets.** The builder adds the CGS Program of Study and the CGS
   school set (continuation rules) as `college`-layer sets after the continuing
@@ -521,6 +542,9 @@ student as the app stores it:
 | `plan` | student (+ `startStrm`, `options`) | `requirements`, `plan`, its `audit`, and `validatePlan` issues |
 | `check-plan` | student + `plan` | `validatePlan` issues for an edited plan |
 | `offerings` | `{ courses, terms? }` | predictions from the offering table (at most 2,000 course-term pairs) |
+| `late-options` | student | ways to finish sooner when the plan runs late: summer, a fifth course, overload, no gap semester, each with its graduation term |
+| `hub-alternatives` | student + `plan`, `code`, `strm` | for a course that counts only toward the HUB: courses with the same units, at least 50% likely that term, prerequisites met |
+| `elective-alternatives` | student + `plan`, `code`, `strm` | for a course chosen for an elective or a choice list: other courses the same requirement accepts, at least 50% likely that term, prerequisites met, each checked by auditing the swapped plan; `keepsHub` says whether its HUB units stay covered |
 
 Errors in the request come back as `400 { error }`; an unknown `op` is a 404.
 

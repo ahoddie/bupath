@@ -20,9 +20,10 @@
  * 3. Fill. Free electives top terms up to full time and the degree up to 128.
  */
 import { codesMatching } from "./catalog-index";
+import { LANGUAGE_DEPTS } from "./timing";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
-import { CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, degreeTarget, degreeTerms, isCgsSet } from "./cgs";
+import { CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, cgsTermFor, degreeTarget, degreeTerms, isCgsSet } from "./cgs";
 import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
 import { isSummer, nextTerm, parseStrm, termLabel } from "./terms";
 import {
@@ -315,6 +316,100 @@ export function planDegree(input: PlannerInput): PlannerResult {
   for (const k of core)
     if (!isTaken(k.code)) chosen.set(k.code, { code: k.code, credits: k.credits, for: [], rank: 1, why: "Part of the CGS core", graduate: false });
 
+  const home = homeSchoolOf(student);
+  const timing = input.options?.timing ?? [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, catalog)];
+  // a language course starts or continues a sequence: a Hub pick stays in a language the student already studies
+  const isLanguageCourse = (code: string) => {
+    const c = catalog.get(code);
+    return !!c && c.dept !== "LT" && LANGUAGE_DEPTS.includes(c.dept) && c.level < 300 && !/\bin (english )?translation\b/i.test(c.title ?? "");
+  };
+  const studiesLanguage = (code: string) => {
+    const dept = code.slice(0, 6);
+    return [...historyCodes, ...chosen.keys(), ...lockedCodes, ...prefs.mustTake].some((x) => x.startsWith(dept) && isLanguageCourse(x));
+  };
+  // the student's interests: the departments their majors, minors and programs name
+  const interestDepts = new Set(
+    student.programs
+      .filter((p) => p.layer !== "hub" && p.layer !== "university")
+      .flatMap((p) => JSON.stringify(p.tree).match(/\b[A-Z]{3} [A-Z]{2}(?= \d{3})/g) ?? []),
+  );
+  /** How well a course suits a Hub unit: offered often, no prerequisites to add, close to the student's interests, otherwise an intro course. */
+  const hubPref = (code: string) => {
+    const c = catalog.get(code);
+    const level = c?.level ?? 100;
+    const widely = Math.min(3, Math.log2(1 + (input.typicalSections?.get(code) ?? 0))) * 0.5;
+    const timed = rulesFor(code, timing, catalog, home).some((r) => !LEVEL_RULE_IDS.has(r.id)) ? 6 : 0;
+    return bestProb(code) * 5 - timed - prereqGap(code) * 12 - Math.max(0, cpc - cr(code)) * 1.5 + (interestDepts.has(code.slice(0, 6)) ? 3 : 0) - (level - 100) / 50 + widely;
+  };
+  /**
+   * The fewest Hub courses that cover the open Hub units. A course counts toward every unit it carries,
+   * so one course with three units beats three with one each; ties go to hubPref.
+   */
+  const hubCover = (slots: OpenSlot[], allOpen: OpenSlot[]): { code: string; slots: OpenSlot[] }[] => {
+    const need = slots.map((s) => Math.max(1, s.missingCourses));
+    const pool = new Set<string>();
+    for (const s of slots) for (const code of candidatesFor(s, allOpen).slice(0, 40)) pool.add(code);
+    const covers = new Map<string, number[]>();
+    const pref = new Map<string, number>();
+    for (const code of pool) {
+      if (isTaken(code) || hasEquivalent(code)) continue;
+      covers.set(code, slots.flatMap((s, i) => (s.accepts(code) ? [i] : [])));
+      pref.set(code, hubPref(code));
+    }
+    const gain = (code: string, left: number[]) => covers.get(code)!.filter((i) => left[i] > 0).length;
+    // greedy cover first: an upper bound for the search
+    const greedy = (): string[] => {
+      const left = [...need];
+      const out: string[] = [];
+      while (left.some((x) => x > 0)) {
+        let best: string | null = null;
+        for (const code of covers.keys())
+          if (!out.includes(code) && gain(code, left) > 0 && (!best || gain(code, left) > gain(best, left) || (gain(code, left) === gain(best, left) && pref.get(code)! > pref.get(best)!)))
+            best = code;
+        if (!best) break;
+        out.push(best);
+        for (const i of covers.get(best)!) left[i] -= 1;
+      }
+      return out;
+    };
+    let best = greedy();
+    const score = (xs: string[]) => xs.reduce((t, c) => t + pref.get(c)!, 0);
+    const units = need.reduce((a, b) => a + b, 0);
+    const widest = Math.max(1, ...[...covers.values()].map((v) => v.length));
+    // the courses for each unit, widest first: the search branches on the unit with the fewest
+    const byUnit = slots.map((_, i) =>
+      [...covers.keys()].filter((c) => covers.get(c)!.includes(i)).sort((a, b) => covers.get(b)!.length - covers.get(a)!.length || pref.get(b)! - pref.get(a)!),
+    );
+    let steps = 0;
+    const search = (picked: string[], left: number[]) => {
+      if (++steps > 3000) return;
+      const remaining = left.reduce((a, b) => a + Math.max(0, b), 0);
+      if (!remaining) {
+        if (picked.length < best.length || (picked.length === best.length && score(picked) > score(best))) best = [...picked];
+        return;
+      }
+      if (picked.length + Math.ceil(remaining / widest) > best.length) return;
+      let at = -1;
+      left.forEach((x, i) => {
+        if (x > 0 && (at < 0 || byUnit[i].length < byUnit[at].length)) at = i;
+      });
+      const options = byUnit[at]
+        .filter((c) => !picked.includes(c))
+        .slice(0, 24)
+        .sort((a, b) => gain(b, left) - gain(a, left) || pref.get(b)! - pref.get(a)!)
+        .slice(0, 8);
+      for (const c of options) {
+        for (const i of covers.get(c)!) left[i] -= 1;
+        picked.push(c);
+        search(picked, left);
+        picked.pop();
+        for (const i of covers.get(c)!) left[i] += 1;
+      }
+    };
+    if (units > 1) search([], [...need]);
+    return best.map((code) => ({ code, slots: covers.get(code)!.map((i) => slots[i]) }));
+  };
+
   const candidatesFor = (slot: OpenSlot, allOpen: OpenSlot[]): string[] => {
     const named = slot.namedOptions;
     const gradOk = slot.filters.some((f) => (f.min_number ?? 0) >= 500);
@@ -323,9 +418,14 @@ export function planDegree(input: PlannerInput): PlannerResult {
     // (MET's urban affairs offerings are all 500-level) takes them too
     const lower = matching.filter((code) => catalog.get(code)!.level < 500);
     const fromFilters = gradOk ? matching : lower.length >= Math.max(1, slot.missingCourses) * 2 ? lower : matching.filter((code) => catalog.get(code)!.level < 600);
-    const all = [...new Set([...named, ...fromFilters])].filter(
-      (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable) && !hasEquivalent(code) && !catalog.get(code)?.abroadOnly && !programOnly(code),
+    const fits = [...new Set([...named, ...fromFilters])].filter(
+      (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable) && !hasEquivalent(code) && !catalog.get(code)?.abroadOnly && !programOnly(code) &&
+        // a CGS core course (103, 104, 201, 202) runs in its own core term: only the student's own core takes one
+        !(cgsCal && cgsTermFor(code, cgsCal) && !coreCodes.has(code)),
     );
+    // a Hub unit starts no new language: one the student already studies, or a course outside the languages
+    const outsideLanguages = slot.layer === "hub" ? fits.filter((code) => !isLanguageCourse(code) || studiesLanguage(code)) : fits;
+    const all = outsideLanguages.length >= Math.max(1, slot.missingCourses) ? outsideLanguages : fits;
     // a course picked for the student runs at least half the time; a slot with too few such courses keeps them all
     const likely = all.filter((code) => bestProb(code) >= AUTO_PICK_MIN);
     const cands = likely.length >= Math.max(1, slot.missingCourses) ? likely : all;
@@ -364,6 +464,22 @@ export function planDegree(input: PlannerInput): PlannerResult {
         // a Hub course counts toward each of its units: a pick made this round for one unit
         // already covers any later unit it also carries
         const pickedThisRound: string[] = [];
+        if (group.includes("hub") && !anyCoursePass) {
+          const hubSlots = open.filter((o) => !o.unresolved && sets.find((x) => x.id === o.setId)?.layer === "hub");
+          for (const { code, slots } of hubCover(hubSlots, allOpen)) {
+            chosen.set(code, {
+              code,
+              credits: cr(code),
+              for: slots.map((o) => ({ setId: o.setId, path: o.path })),
+              rank: LAYER_RANK.hub,
+              why: `Fills ${slots.map((o) => o.label).join(", ")} (BU Hub)`,
+              graduate,
+            });
+            added += 1;
+          }
+          // the next round checks the cover against the audit and fills anything left one unit at a time
+          if (added) continue;
+        }
         for (const slot of open) {
           if (slot.unresolved) {
             // a check on courses counted elsewhere ("one premodern course") adds no course of its own
@@ -550,8 +666,6 @@ export function planDegree(input: PlannerInput): PlannerResult {
   };
 
   // ---- pacing and composition inputs
-  const home = homeSchoolOf(student);
-  const timing = input.options?.timing ?? [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, catalog)];
   const mix = mixFor(prefs.load, home, input.options?.mix ?? DEFAULT_MIX);
   const lastYear = finalYear(student);
   const fall1 = firstFall(student.entryStrm);
@@ -704,7 +818,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const indeg = new Map(codesChosen.map((x) => [x, deps.get(x)!.length]));
   const key = (x: string) => {
     const w = chosen.get(x)!;
-    const inChain = height.get(x)! > 0 || deps.get(x)!.length > 0;
+    // a Hub or elective pick with a prerequisite waits for the major's chains unless one of them needs it
+    const inChain = height.get(x)! > 0 || (deps.get(x)!.length > 0 && w.rank <= 2);
     const firstYear = earlyTimed(x);
     const group = w.rank === 0 ? 0 : firstYear ? 0.5 : inChain ? 1 : w.rank + 1;
     return [group, -height.get(x)!, parseCode(x)?.numeric ?? 0, x] as const;
@@ -932,7 +1047,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
       const levelOf = (c: string) => parseCode(c)?.numeric ?? 0;
       const introSwap = (c: string) => levelOf(code) < 200 && levelOf(c) >= 300 && !(height.get(c) ?? 0) && !coreqHolders(c).length;
       const movable = t.items
-        .filter((i) => i.code && !i.locked && chosen.has(i.code) && !coreqOf(i.code).length &&
+        .filter((i) => i.code && !i.locked && chosen.has(i.code) && !coreCodes.has(i.code) && !coreqOf(i.code).length &&
           (chosen.get(i.code)!.rank >= w.rank || introSwap(i.code)))
         .sort((a, b) => (chosen.get(b.code!)!.rank - chosen.get(a.code!)!.rank) || a.code!.localeCompare(b.code!));
       for (const m of movable) {
@@ -1250,6 +1365,59 @@ export function planDegree(input: PlannerInput): PlannerResult {
           need -= 1;
         }
       }
+  }
+
+  // added terms: a course past the target moves into a regular term, and when that term is full,
+  // one of its courses moves to another regular term with room (every term stays inside its rules)
+  {
+    const regular = () => terms.filter((t) => t.strm <= target && stretchable(t));
+    const ok = (c: string, t: TermSlot) => prereqOk(c, t.strm) && timingOk(c, t) && offering(c, t.strm).probability >= threshold;
+    const dependentsOk = (c: string) => dependents(c).every((d) => !placedAt.has(d) || prereqOk(d, placedAt.get(d)!));
+    const movable = (c: string | null | undefined): c is string =>
+      !!c && chosen.has(c) && !lockedCodes.has(c) && !chosen.get(c)!.graduate && !coreqOf(c).length && !coreqHolders(c).length && !coreCodes.has(c);
+    const repaired = new Set<string>();
+    // place `code` in a regular term, moving up to `depth` courses along a chain to make room
+    let budget = 4000;
+    const tryPlace = (code: string, depth: number, exclude: Set<TermSlot>): boolean => {
+      const opts = regular().filter((t) => !exclude.has(t) && ok(code, t));
+      const direct = opts.find((t) => hasRoom(t, [code]));
+      if (direct) {
+        putIn(direct, code, describe(code, direct, offering(code, direct.strm)), offering(code, direct.strm).probability);
+        return true;
+      }
+      if (depth <= 0) return false;
+      for (const u of opts)
+        for (const m of [...u.items]) {
+          if (--budget < 0) return false;
+          const mc = m.code;
+          if (!movable(mc) || mc === code) continue;
+          removeFrom(mc);
+          if (hasRoom(u, [code]) && tryPlace(mc, depth - 1, new Set([...exclude, u]))) {
+            if (dependentsOk(mc)) {
+              putIn(u, code, describe(code, u, offering(code, u.strm)), offering(code, u.strm).probability);
+              return true;
+            }
+            removeFrom(mc);
+          }
+          putIn(u, mc, m.reason, m.probability ?? 0);
+        }
+      return false;
+    };
+    for (const lt of terms.filter((t) => t.kind === "extra").sort((a, b) => b.strm.localeCompare(a.strm)))
+      for (const it of [...lt.items]) {
+        if (!movable(it.code)) continue;
+        removeFrom(it.code);
+        budget = 4000;
+        if (tryPlace(it.code, 4, new Set())) repaired.add(it.code);
+        else putIn(lt, it.code, it.reason, it.probability ?? 0);
+      }
+    // an added term left empty goes away, with the notes about it
+    for (let i = terms.length - 1; i >= 0; i--)
+      if (terms[i].kind === "extra" && !terms[i].items.length && !terms.slice(i + 1).some((t) => t.items.length)) terms.splice(i, 1);
+    for (let i = flags.length - 1; i >= 0; i--) {
+      const f = flags[i];
+      if ((f.code === "PAST_TARGET" || f.code === "LOW_OFFERING_PROBABILITY") && f.courses.length && f.courses.every((c) => repaired.has(c))) flags.splice(i, 1);
+    }
   }
 
   // ------------------------------------------------------------ 3. fill

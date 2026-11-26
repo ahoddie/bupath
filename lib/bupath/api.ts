@@ -5,12 +5,12 @@ import type { CourseInfo, CourseSearchResponse } from "../../app/api/courses/rou
 import type { AuditResult } from "../engine/audit";
 import type { CapacityResult } from "../engine/capacity";
 import type { BuildIssue, SetSource } from "../engine/requirements";
-import type { HubAlternative, LateOption, LatePlan, ProgramSummary, StudentInput, TranscriptResponse } from "../engine/service";
+import type { ElectiveAlternative, HubAlternative, LateOption, LatePlan, ProgramSummary, StudentInput, TranscriptResponse } from "../engine/service";
 import type { Plan, Strm } from "../engine/types";
 import type { Issue } from "../engine/validate";
 import type { InputIssue } from "../engine/validate-input";
 
-export type { AbroadProgramSummary, AuditResult, HubAlternative, LateOption, LatePlan, CapacityResult, CourseInfo, InputIssue, Issue, Plan, ProgramSummary, SetSource, StudentInput, TranscriptResponse };
+export type { AbroadProgramSummary, AuditResult, ElectiveAlternative, HubAlternative, LateOption, LatePlan, CapacityResult, CourseInfo, InputIssue, Issue, Plan, ProgramSummary, SetSource, StudentInput, TranscriptResponse };
 
 export type RequirementsSummary = { sources: SetSource[]; issues: BuildIssue[]; totalCredits: number };
 
@@ -59,6 +59,8 @@ export const api = {
   offerings: (b: { courses: string[]; terms: Strm[] }, signal?: AbortSignal) => post<{ predictions: { course: string; strm: Strm; probability: number; reason: string }[] }>("/api/engine/offerings", b, signal),
   lateOptions: (b: Student, signal?: AbortSignal) => post<{ late: LatePlan | null; options: LateOption[] }>("/api/engine/late-options", b, signal),
   hubAlternatives: (b: Student & { plan: Plan; code: string; strm: Strm }, signal?: AbortSignal) => post<{ units: string[]; alternatives: HubAlternative[] }>("/api/engine/hub-alternatives", b, signal),
+  electiveAlternatives: (b: Student & { plan: Plan; code: string; strm: Strm }, signal?: AbortSignal) =>
+    post<{ requirement: string; program: string; alternatives: ElectiveAlternative[] }>("/api/engine/elective-alternatives", b, signal),
   courses: (codes: string[], signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", { codes }, signal),
   search: (q: { q: string; hub?: string; dept?: string; limit?: number; offset?: number }, signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", q, signal),
   abroad: (signal?: AbortSignal) => post<{ programs: AbroadProgramSummary[] }>("/api/abroad", {}, signal),
