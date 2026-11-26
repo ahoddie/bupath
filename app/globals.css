@@ -8,6 +8,7 @@
 :root {
   --paper: #FBFAF7;
   --sand: #F2EEE6;
+  --stone: #F6F3EE; /* top bars and side panels around the white workspace */
   --ink: #141311;
   --ink-2: #575249;
   --rule: #D3CCBF;
@@ -55,7 +56,7 @@ svg.lucide { flex: none; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* header */
-.top { position: sticky; top: 0; z-index: 20; height: var(--top); display: flex; align-items: center; gap: 24px; padding: 0 24px; background: var(--paper); border-bottom: 1px solid var(--ink); }
+.top { position: sticky; top: 0; z-index: 20; height: var(--top); display: flex; align-items: center; gap: 24px; padding: 0 24px; background: var(--stone); border-bottom: 1px solid var(--ink); }
 .brand { display: inline-flex; align-items: center; gap: 10px; }
 .brand svg { height: 30px; width: auto; }
 .brand .wm { font: 400 22px/1 var(--serif); }
@@ -177,11 +178,11 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 /* plan page: one surface */
 .pv { height: calc(100dvh - var(--top)); display: grid; grid-template-rows: auto minmax(0, 1fr); }
-.pv-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 24px; border-bottom: 1px solid var(--ink); flex-wrap: wrap; }
+.pv-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 24px; background: var(--stone); border-bottom: 1px solid var(--ink); flex-wrap: wrap; }
 .pv-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
 .pv-main { overflow: auto; overscroll-behavior: contain; padding: 16px 24px 32px; }
 .pv-main > * + * { margin-top: 16px; }
-.pv-rail { overflow: auto; overscroll-behavior: contain; border-left: 1px solid var(--ink); padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+.pv-rail { overflow: auto; overscroll-behavior: contain; background: var(--stone); border-left: 1px solid var(--ink); padding: 20px; display: flex; flex-direction: column; gap: 20px; }
 .pre-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--r-s); font-size: 14px; }
 .pre-row:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
 .pre-row .chev { margin-left: auto; width: 16px; height: 16px; transition: transform var(--t-base) var(--ease); }
