@@ -38,6 +38,9 @@ export interface OfferingParams {
   notInBulletinFactor: number;
 }
 
+/** Bump when the model changes, so cached offering tables are rebuilt. */
+export const OFFERING_MODEL_VERSION = 3;
+
 export const DEFAULT_PARAMS: OfferingParams = { decay: 0.75, priorStrength: 1, notInBulletinFactor: 0.1 };
 
 const SEASON_WORD: Record<Season, [string, string]> = {
@@ -93,6 +96,23 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
     .filter((t) => t.complete && (!opts.before || t.strm < opts.before))
     .sort((a, b) => a.strm.localeCompare(b.strm));
   const evidenceSet = new Set(evidence.map((t) => t.strm));
+  // departments the current Bulletin lists at all: a department missing whole is a gap in
+  // the Bulletin scrape, not a sign that each of its courses was dropped
+  // (or listed at under half its size the year before, by undergraduate and graduate level)
+  const listedDepts = new Set<string>();
+  if (opts.catalog && history.currentCatalogYear) {
+    const cur = history.currentCatalogYear;
+    const prev = `${Number(cur.slice(0, 4)) - 1}-${cur.slice(0, 4)}`;
+    const now = new Map<string, number>(), before = new Map<string, number>();
+    const band = (code: string, level: number) => `${deptKey(code)}|${level >= 500 ? "g" : "u"}`;
+    for (const [code, c] of opts.catalog) {
+      const k = band(code, c.level);
+      if (c.catalogYears.includes(cur)) now.set(k, (now.get(k) ?? 0) + 1);
+      if (c.catalogYears.includes(prev)) before.set(k, (before.get(k) ?? 0) + 1);
+    }
+    for (const [k, n] of now) if (n >= 0.5 * (before.get(k) ?? 0)) listedDepts.add(k);
+  }
+  const deptListed = (code: string) => listedDepts.has(`${deptKey(code)}|${(opts.catalog?.get(code)?.level ?? 0) >= 500 ? "g" : "u"}`);
   const ranIn = new Map<string, Set<Strm>>();
   for (const [code, recs] of history.byCourse) {
     const s = new Set(recs.filter((r) => evidenceSet.has(r.strm) && r.sectionCount > 0).map((r) => r.strm));
@@ -230,7 +250,7 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
     }
 
     const course = opts.catalog?.get(code);
-    if (course && history.currentCatalogYear && course.catalogYears.length && !course.catalogYears.includes(history.currentCatalogYear)) {
+    if (course && history.currentCatalogYear && course.catalogYears.length && !course.catalogYears.includes(history.currentCatalogYear) && deptListed(code)) {
       pattern = "not_in_bulletin";
       p *= params.notInBulletinFactor;
       reason = `not listed in the ${history.currentCatalogYear} Bulletin; ${reason}`;

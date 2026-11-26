@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planDegree, type OfferingLookup } from "../planner";
-import { parseStrm } from "../terms";
+import { nextTerm, parseStrm } from "../terms";
 import { finalYear, firstFall, timingFromBulletin, yearFromText, yearOfStudy, DEFAULT_TIMING } from "../timing";
 import type { Course, Plan, PlanItem, PlanTerm, RequirementSet, Student } from "../types";
 import { validatePlan, type IssueCode } from "../validate";
@@ -139,7 +139,9 @@ describe("planner pacing", () => {
 
   it("runs the language sequence in consecutive terms", () => {
     const terms = ["CAS LF 111", "CAS LF 112", "CAS LF 211", "CAS LF 212"].map((x) => at(x)!.strm);
-    expect(terms).toEqual(["2268", "2271", "2278", "2281"]);
+    // back to back in fall and spring, starting in year 1
+    expect(year(terms[0])).toBe(1);
+    for (let i = 1; i < terms.length; i++) expect(terms[i]).toBe(nextTerm(terms[i - 1], false));
     expect(at("CAS LF 211")!.reason).toMatch(/^Keeps your language courses back to back\.$/);
   });
 

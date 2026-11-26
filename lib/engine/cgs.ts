@@ -64,6 +64,8 @@ export function degreeTarget(student: Pick<Student, "entryStrm" | "prefs" | "cgs
 
 /** Terms from `from` to the target, with the CGS summer term in them even when summers are off. */
 export function degreeTerms(student: Pick<Student, "entryStrm" | "prefs" | "cgs">, from: Strm, prefs: Preferences = student.prefs): Strm[] {
+  // nothing is planned before the first semester at BU
+  if (student.entryStrm > from) from = student.entryStrm;
   const out = termRange(from, degreeTarget(student, prefs), prefs.summer);
   if (student.cgs) {
     const summer = cgsCalendar(student.entryStrm).summer;

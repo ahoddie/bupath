@@ -214,7 +214,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
               <span className="sm mu">Search the BU catalog, term by term</span>
             </button>
           </div>
-          <button type="button" className="btn s q new-bu" onClick={onNext}><Sprout strokeWidth={SW} />I&apos;m new to BU and starting fresh</button>
+          <button type="button" className="btn s q new-bu" onClick={() => { const fresh = blankSetup(now).entryStrm; update({ entryStrm: fresh, catalogYear: catalogYearFor(fresh) }); onNext(); }}><Sprout strokeWidth={SW} />I&apos;m new to BU and starting fresh</button>
         </>
       ) : (
         <>

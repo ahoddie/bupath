@@ -49,6 +49,8 @@ export interface ProgramSelection {
   accelerated?: { programId: string; gradStartStrm: Strm };
   /** Starts in the College of General Studies; `college` is then the school the student continues into, and the majors and minors are that school's. */
   cgs?: boolean;
+  /** Entered BU as a transfer student: the Hub's transfer path applies instead of the first-year one. */
+  transfer?: boolean;
 }
 
 // ---------------------------------------------------------------- outputs
@@ -160,6 +162,22 @@ function stripReferences(node: RuleNode, test: (n: RuleNode) => boolean): RuleNo
   return node;
 }
 
+const TRANSFER_PATH = /transfer/i;
+const FIRST_YEAR_PATH = /first[- ]year|freshm/i;
+/** The Hub lists a first-year path and a transfer path as options; a student follows only the one for how they entered BU. */
+function hubPath(node: RuleNode, transfer: boolean): RuleNode {
+  if (node.type !== "one_of" && node.type !== "n_of") {
+    if ("children" in node && Array.isArray(node.children)) return { ...node, children: node.children.map((c) => hubPath(c, transfer)) } as RuleNode;
+    return node;
+  }
+  const label = (c: RuleNode) => ("label" in c && typeof c.label === "string" ? c.label : "");
+  const tr = node.children.filter((c) => TRANSFER_PATH.test(label(c)));
+  const fy = node.children.filter((c) => FIRST_YEAR_PATH.test(label(c)) && !TRANSFER_PATH.test(label(c)));
+  if (!tr.length || !fy.length) return node;
+  const keep = transfer ? tr : fy;
+  return keep.length === 1 ? keep[0] : { ...node, children: keep };
+}
+
 /** "Any course", with nothing to narrow it. */
 const isAnyCourse = (n: RuleNode) => {
   if (n.type !== "pattern" || !n.filter.any_course) return false;
@@ -194,6 +212,8 @@ const isLayerRef = (n: RuleNode) =>
   (n.type === "pattern" && !!n.filter.free_text && LAYER_REFERENCE.test(n.filter.free_text)) ||
   // structured references to another set in the list ("completed all CGS course requirements", "University Policy")
   (n.type === "pattern" && ("program_id" in n.filter || "requirement_set" in n.filter)) ||
+  // "Major Requirement": the major itself, which is its own set
+  (n.type === "pattern" && "program_kind" in n.filter && Object.keys(n.filter).filter((k) => (n.filter as Record<string, unknown>)[k] != null).length === 1) ||
   // a unit total over any course: the audit counts the degree total itself (CGS's 63 units by year 2 is a plan check)
   (n.type === "credits_from" && n.children.length > 0 && n.children.every(isAnyCourse)) ||
   // the 128-unit total is counted by the audit itself
@@ -454,6 +474,8 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
   }
 
   addLayer("hub", undefined, "hub", "BU Hub", "BU Hub, required of every bachelor's student");
+  const hub = sets.find((x) => x.layer === "hub");
+  if (hub) hub.tree = hubPath(hub.tree, !!sel.transfer);
   addLayer("university", undefined, "university", "university-wide", "university-wide bachelor's rules");
 
   return { sets, sources, issues, totalCredits, accelerated, cgs };

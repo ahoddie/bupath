@@ -54,7 +54,8 @@ export const newId = (p = "h") => `${p}${Date.now().toString(36)}${(seq++).toStr
 export function blankSetup(now: Date): Setup {
   const cur = termAt(now);
   const t = parseStrm(cur);
-  const entry = t.season === "spring" ? cur : t.season === "fall" ? cur : strmOf("fall", t.year);
+  // a fresh start begins with the next semester; the one underway is already running
+  const entry = t.season === "spring" || t.season === "fall" ? nextTerm(cur, false) : strmOf("fall", t.year);
   return {
     entryStrm: entry, years: 4, catalogYear: catalogYearFor(entry), college: "cas", majors: [], minors: [], special: [],
     load: 4, summer: false, useAP: true, abroad: { on: false, strm: "", programId: "" }, gap: { on: false, terms: [] },

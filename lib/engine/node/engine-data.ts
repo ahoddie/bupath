@@ -23,7 +23,7 @@ import {
   type TermRow,
 } from "../adapters";
 import { catalogIndex } from "../catalog-index";
-import { backtestOfferings, fitOfferingModel, type OfferingModel } from "../offering";
+import { backtestOfferings, fitOfferingModel, OFFERING_MODEL_VERSION, type OfferingModel } from "../offering";
 import { buildOfferingTable, horizon, offeringLookup, type OfferingTable } from "../offering-table";
 import type { OfferingLookup } from "../planner";
 import type { LayerSetFile, RequirementLibrary } from "../requirements";
@@ -113,12 +113,19 @@ function readJsonSource(dir: string): RawData {
         library.layers.push(readJson<LayerSetFile>(join(sets, f)));
       }
     const progs = join(cat, y, "programs");
-    if (existsSync(progs))
+    if (existsSync(progs)) {
+      // one file per program: a stray copy ("x 2.json") loses to the file named for its id,
+      // and a hand-drafted tree beats an automatic draft
+      const best = new Map<string, { p: ProgramFile; rank: number }>();
       for (const f of readdirSync(progs).filter((x) => x.endsWith(".json")).sort()) {
         files.push(join(progs, f));
         const p = readJson<ProgramFile>(join(progs, f));
-        library.programs.push({ ...p, catalog_year: p.catalog_year ?? y });
+        const id = p.program_id ?? f.slice(0, -5);
+        const rank = (f === `${id}.json` ? 2 : 0) + (String(p.requirement_status ?? "").startsWith("hand") ? 1 : 0);
+        if ((best.get(id)?.rank ?? -1) < rank) best.set(id, { p, rank });
       }
+      for (const { p } of best.values()) library.programs.push({ ...p, catalog_year: p.catalog_year ?? y });
+    }
   }
 
   const sched = join(dir, "schedule");
@@ -339,7 +346,7 @@ export async function loadEngineData(o: LoadOptions = {}): Promise<EngineData> {
   t0 = performance.now();
   const now = o.now ?? termAt(new Date());
   const terms = horizon(now, o.horizonYears ?? 6);
-  const fingerprint = `${raw.fingerprint}-${now}-${terms.length}`;
+  const fingerprint = `${raw.fingerprint}-${now}-${terms.length}-m${OFFERING_MODEL_VERSION}`;
   let model: OfferingModel | (() => OfferingModel) | null = null;
   let offeringTable: OfferingTable | null = null;
   if (history) {
