@@ -27,10 +27,10 @@ export function HomeView() {
   useEffect(() => { if (hydrated && plan) router.replace("/plan"); }, [hydrated, plan, router]);
 
   const features = [
-    { t: "Your plan", d: "Every semester through graduation, built from your majors and minors. Drag courses between terms and it rechecks as you go.", I: CalendarRange },
-    { t: "Your progress", d: "Each requirement for your programs and the BU Hub, marked done, in progress or still to come.", I: ListChecks },
-    { t: "BU's course list", d: "Every BU course, sorted by department and college, with Hub areas on each one.", I: Search },
-    { t: "Export", d: "Send it to Google Sheets or Excel to check anytime or share with your advisor.", I: Download },
+    { t: "Your plan", d: "We fill in every semester to graduation. Move anything and it rechecks.", I: CalendarRange },
+    { t: "Your progress", d: "What’s done, in progress and still to come, at a glance.", I: ListChecks },
+    { t: "BU's course list", d: "Every course BU offers, sorted by department and college.", I: Search },
+    { t: "Export", d: "Open it in Google Sheets or Excel, or share it with your advisor.", I: Download },
   ];
   const started = hydrated && !!setup;
 

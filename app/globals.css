@@ -422,6 +422,11 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offs
 .hf svg { width: 20px; height: 20px; }
 .hf h2 { font: 400 20px/28px var(--serif); margin-top: 10px; }
 .hf p { margin-top: 4px; }
+@media (max-width: 560px) {
+  .home-feats { grid-template-columns: 1fr; }
+  .hf:nth-child(2) { border-top: 1px solid var(--rule); }
+  .hf:nth-child(even) { border-left: 0; }
+}
 
 /* ---------- account menu ---------- */
 .acct { position: relative; }
