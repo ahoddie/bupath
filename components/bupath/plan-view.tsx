@@ -276,10 +276,12 @@ export function PlanView() {
             : (
               <>
                 <Overview plan={plan} checking={check.state === "checking"} />
-                <section className="term" data-term={RAIL}>
-                  <div className="th"><h3>To place</h3><span className="tc">{plan.rail.length} {plan.rail.length === 1 ? "course" : "courses"}</span></div>
-                  {rowsWithSlot(RAIL, plan.rail)}
-                </section>
+                {(plan.rail.length > 0 || drag) && (
+                  <section className="term" data-term={RAIL}>
+                    <div className="th"><h3>To place</h3><span className="tc">{plan.rail.length} {plan.rail.length === 1 ? "course" : "courses"}</span></div>
+                    {rowsWithSlot(RAIL, plan.rail)}
+                  </section>
+                )}
               </>
             )}
         </aside>

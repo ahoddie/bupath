@@ -366,13 +366,13 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
                 </div>
               </div>
               <div className="xtra">
-                <Checkbox checked={setup.summer} onChange={(v) => update({ summer: v })}>I&apos;d like to take summer classes</Checkbox>
+                <Checkbox checked={setup.summer} onChange={(v) => update({ summer: v })}>Include summer classes</Checkbox>
               </div>
               <div className="xtra">
-                <Checkbox checked={setup.useAP} onChange={(v) => update({ useAP: v })}>Count my AP and IB credit</Checkbox>
+                <Checkbox checked={setup.useAP} onChange={(v) => update({ useAP: v })}>Include my AP and IB credit</Checkbox>
               </div>
               <div className="xtra">
-                <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>I plan to study abroad</Checkbox>
+                <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>Include a semester abroad</Checkbox>
                 <div className={`exp${setup.abroad.on ? " open" : ""}`} inert={!setup.abroad.on}>
                   <div>
                     <div className="xtra-b">
