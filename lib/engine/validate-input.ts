@@ -5,7 +5,8 @@
  */
 import { regularTermCredits, termCapacity } from "./capacity";
 import { creditsOf, evalPrereq, sameCourse } from "./rules";
-import { academicYear, isSummer, parseStrm, targetGraduationStrm, termLabel, termRange } from "./terms";
+import { cgsCalendar, degreeTarget, degreeTerms } from "./cgs";
+import { academicYear, isSummer, parseStrm, termLabel, termRange } from "./terms";
 import { BU_RULES, type AbroadProgram, type Catalog, type CourseRecord, type OfferingHistory, type Plan, type Preferences, type Strm, type Student } from "./types";
 
 export type InputIssueCode =
@@ -35,7 +36,8 @@ export type InputIssueCode =
   | "ABROAD_PROGRAM_UNKNOWN"
   | "LOAD_INVALID"
   | "LOAD_CONFLICT"
-  | "LOCKED_IN_PAST";
+  | "LOCKED_IN_PAST"
+  | "CGS_FALL_ENTRY";
 
 export interface InputIssue {
   code: InputIssueCode;
@@ -250,17 +252,27 @@ export function validateInput(input: InputCheckInput): InputIssue[] {
       });
   }
 
+  // ---------------------------------------------------------------- CGS entry
+  if (student.cgs && valid && parseStrm(entry).season !== "spring")
+    push({
+      code: "CGS_FALL_ENTRY",
+      severity: "warning",
+      courses: [],
+      strm: entry,
+      reason: `The College of General Studies starts in January, so BUPath begins the CGS core in ${termLabel(cgsCalendar(entry).spring1)}`,
+    });
+
   // ---------------------------------------------------------------- graduation target
   const years = prefs.graduationTargetYears as number;
   if (![3, 3.5, 4].includes(years))
     push({ code: "GRADUATION_TARGET_INVALID", severity: "error", courses: [], reason: `A graduation target of ${years} years is not one BUPath plans for (3, 3.5 or 4 years)` });
   else if (valid) {
-    const target = targetGraduationStrm(entry, years);
+    const target = degreeTarget(student);
     if (target < now)
       push({ code: "GRADUATION_TARGET_PAST", severity: "error", courses: [], strm: target, reason: `A ${years}-year target from ${termLabel(entry)} ends in ${termLabel(target)}, which is already past` });
     else {
       const need = Math.max(0, BU_RULES.totalCredits - total);
-      const capacity = (p: Preferences) => termRange(now, target, p.summer).reduce((s, t) => s + termCapacity(t, p, input.abroadPrograms).credits, 0);
+      const capacity = (p: Preferences) => degreeTerms(student, now, p).reduce((s, t) => s + termCapacity(t, p, input.abroadPrograms).credits, 0);
       const mine = capacity(prefs);
       const most = capacity({ ...prefs, load: "overload", summer: true });
       if (need > most)

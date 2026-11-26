@@ -17,6 +17,7 @@ audit.ts       credit math and degree audit
 capacity.ts    credit check: do the programs fit in the remaining terms?
 offering.ts    offering prediction, calibration and backtest
 timing.ts      pacing rules (year timing) and the term mix
+cgs.ts         College of General Studies: core calendar, core picks, graduation target
 planner.ts     semester-by-semester placement
 validate.ts    schedule checks
 adapters.ts    catalog scrape rows -> engine types (pure)
@@ -352,6 +353,9 @@ term, and `reason`:
 | `CAPSTONE_BEFORE_FINAL_YEAR` | warning | a capstone, thesis or senior seminar before the final year |
 | `BULLETIN_TIMING` | warning | a course outside the year its Bulletin text gives |
 | `LEVEL_ORDER` | info | an upper-level course before a lower-level one in its department |
+| `CGS_CORE_LATE` | error | a CGS core course after year 2 |
+| `CGS_CORE_ORDER` | warning | a CGS core course before an earlier one in its department (RH 104 before RH 103) |
+| `CGS_CONTINUATION_UNITS` | warning | years 1 and 2 reach fewer than 63 units |
 
 ## requirements.ts — requirement builder
 
@@ -401,6 +405,7 @@ degree; `accelerated` goes straight into `Student.accelerated`.
 | `MAJOR_OUTSIDE_COLLEGE` | warning | the primary major belongs to another school |
 | `SECOND_COLLEGE_LAYER_ADDED` / `_SKIPPED` | info | how a second major's school was handled |
 | `ACCELERATED_MAJOR_MISSING` | error | the 4+1's undergraduate major isn't chosen |
+| `CGS_CONTINUING_SCHOOL_MISSING` | error | `cgs` is on and the college is CGS itself |
 
 ## validate-input.ts — input checks
 
@@ -438,6 +443,52 @@ errors first, each with `code`, `severity`, `courses`, term and `reason`:
 | `LOAD_INVALID` | error | a load other than 3, 4 or overload |
 | `LOAD_CONFLICT` | warning / info | locked or planned courses past the load, summer courses with summers off, overload on with no term past 18 |
 | `LOCKED_IN_PAST` | warning | a locked course in a past term |
+| `CGS_FALL_ENTRY` | warning | a CGS student entering in the fall; the core starts the next spring |
+
+## cgs.ts — College of General Studies
+
+CGS students start in January, take the two-year CGS core, and finish their
+degree in the school they continue into. `selection.cgs: true` says so; then
+`selection.college` is that continuing school and the majors and minors are
+its programs.
+
+- **Requirement sets.** The builder adds the CGS Program of Study and the CGS
+  school set (continuation rules) as `college`-layer sets after the continuing
+  school's own college set, so the core overlays the HUB and the major as any
+  college set does. `BuiltRequirements.cgs` names both set ids and goes into
+  `Student.cgs`. The Bulletin names CGS RH/HU/SS 104 and the schedule lists the
+  London sections as 104E, so each named CGS course also accepts its E code;
+  the planner takes whichever of the two the newest Bulletin lists.
+  Structured references in layer files (`program_id`, `requirement_set`) and
+  unit totals over `any_course` are dropped like the free-text ones; the CGS
+  63-unit rule becomes a plan check. Pattern filters now read `exclude_schools`.
+- **Calendar.** `cgsCalendar(entry)`: the first spring (Boston), Summer 1 (the
+  six-week London or New England Studies term), then the fall and spring of
+  year 2. `cgsTermFor` follows the Program of Study outline: 103 in the first
+  spring, 104 (any section letter) in the summer, 201 in the fall and 202 in
+  the spring. Other CGS courses are electives.
+- **Core picks.** `cgsCore` lists the core still to take: named courses as
+  the program names them (the catalog's code, so HUB units count), and for
+  "two other HU/SS courses" the first-year course, then the second-year course
+  that keeps fall and spring of year 2 even.
+- **Planner.** Core courses go first, each in its term; the summer term opens
+  even when summers are off and holds only the core. Major courses and courses
+  for the continuing school's college set start in year 3, a timing rule that
+  relaxes like the others (`TIMING_RELAXED`); courses other planned courses
+  build on (Economics principles, Questrom foundations) may go in years 1–2 in
+  the room the core leaves. "Any course" slots fill last, from courses other
+  requirements already chose. Reasons: "Part of the CGS core." and "CGS
+  students take a summer term after their first spring."
+- **Graduation target.** `degreeTarget(student)`: for a January start the
+  summer term stands in for a fall, so 4 years ends in the spring of year 4
+  (Spring 2027 entry → Spring 2030): seven fall/spring terms and the summer.
+- **Checks.** The CGS core counts as running in its own term, so it raises no
+  `UNLIKELY_OFFERED`; `CGS_CORE_LATE`, `CGS_CORE_ORDER` and
+  `CGS_CONTINUATION_UNITS` cover the core (see validate.ts), and
+  `CGS_FALL_ENTRY` the entry term.
+- **Credit check.** The summer counts at its core credits, and each core term
+  counts its core courses at their own credits (several carry 5) plus the rest
+  of the load, up to 18.
 
 ## Backend API
 

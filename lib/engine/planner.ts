@@ -22,8 +22,9 @@
 import { codesMatching } from "./catalog-index";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
+import { CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, degreeTarget, degreeTerms, isCgsSet } from "./cgs";
 import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
-import { isSummer, nextTerm, parseStrm, targetGraduationStrm, termLabel, termRange } from "./terms";
+import { isSummer, nextTerm, parseStrm, termLabel } from "./terms";
 import {
   DEFAULT_MIX,
   DEFAULT_TIMING,
@@ -121,14 +122,25 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const cpc = BU_RULES.creditsPerCourse;
   const gradId = student.accelerated?.gradSetId;
   const gradStart = student.accelerated?.gradStartStrm;
-  const target = targetGraduationStrm(student.entryStrm, prefs.graduationTargetYears);
+  const target = degreeTarget(student);
   const flags: PlanFlag[] = [];
   const cr = (code: string) => creditsOf(code, catalog);
+
+  // ------------------------------------------------------------ CGS core: fixed terms in years 1 and 2
+  const cgsCal = student.cgs ? cgsCalendar(student.entryStrm) : null;
+  const counted = (r: Student["history"][number]) => r.status !== "failed" && r.status !== "withdrawn" && r.grade !== "fail";
+  const core = cgsCore(student, catalog, (code) => student.history.some((r) => r.code === code && counted(r)) || prefs.locked.some((l) => l.code === code));
+  const coreCodes = new Set(core.map((k) => k.code));
 
   // ------------------------------------------------------------ terms
   const regularCourses = coursesPerTerm(prefs.load);
   const regularCredits = prefs.load === "overload" ? regularCourses * cpc : BU_RULES.overloadLine;
   const mkTerm = (strm: Strm, kind: TermKind): TermSlot => {
+    // the required CGS summer term holds its core courses
+    if (cgsCal && strm === cgsCal.summer) {
+      const n = core.filter((k) => k.strm === strm).length;
+      return { strm, kind: "summer", maxCourses: n || BU_RULES.summerCoursesPerSession, maxCredits: cgsSummerCredits(core, strm), items: [] };
+    }
     if (isSummer(strm))
       return { strm, kind: "summer", maxCourses: BU_RULES.summerCoursesPerSession, maxCredits: BU_RULES.summerCoursesPerSession * cpc, items: [] };
     const ab = prefs.abroadTerms.find((a) => a.strm === strm);
@@ -146,7 +158,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
     }
     return { strm, kind, maxCourses: regularCourses, maxCredits: regularCredits, items: [] };
   };
-  const terms: TermSlot[] = termRange(input.startStrm, target, prefs.summer).map((s) => mkTerm(s, "regular"));
+  const terms: TermSlot[] = degreeTerms(student, input.startStrm).map((s) => mkTerm(s, "regular"));
   const gradTerms: TermSlot[] = [];
   if (gradStart) {
     gradTerms.push(mkTerm(gradStart, "graduate"), mkTerm(nextTerm(gradStart, false), "graduate"));
@@ -245,6 +257,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
     if (isTaken(code)) continue;
     chosen.set(code, { code, credits: cr(code), for: [], rank: 0, why: "You chose to take this course", graduate: false });
   }
+  for (const k of core)
+    if (!isTaken(k.code)) chosen.set(k.code, { code: k.code, credits: k.credits, for: [], rank: 1, why: "Part of the CGS core", graduate: false });
 
   const candidatesFor = (slot: OpenSlot, allOpen: OpenSlot[]): string[] => {
     const named = slot.namedOptions;
@@ -269,6 +283,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   };
 
   const placeholders: { label: string; credits: number; for: { setId: string; path: string }; graduate: boolean }[] = [];
+  // "any course" slots (CGS's electives outside CGS) fill last, from what the other requirements already chose
+  let anyCoursePass = false;
   const fillLayers = (sets: RequirementSet[], graduate: boolean) => {
     for (const group of LAYER_GROUPS) {
       const ids = new Set(sets.filter((s) => group.includes(s.layer)).map((s) => s.id));
@@ -276,11 +292,11 @@ export function planDegree(input: PlannerInput): PlannerResult {
       for (let round = 0; round < 3; round++) {
         const a = runAudit();
         const allOpen = a.sets.flatMap((s) => s.open);
-        const open = allOpen.filter((o) => ids.has(o.setId));
+        const open = allOpen.filter((o) => ids.has(o.setId) && (anyCoursePass || !o.filters.some((f) => f.any_course)));
         let added = 0;
         for (const slot of open) {
           if (slot.unresolved) {
-            if (round === 0)
+            if (round === 0 && !anyCoursePass)
               for (let i = 0; i < Math.max(1, slot.missingCourses); i++)
                 placeholders.push({ label: `To confirm with an advisor: ${slot.label}`, credits: cpc, for: { setId: slot.setId, path: slot.path }, graduate });
             continue;
@@ -310,6 +326,11 @@ export function planDegree(input: PlannerInput): PlannerResult {
       }
     }
   };
+  fillLayers(
+    student.programs.filter((s) => s.id !== gradId),
+    false,
+  );
+  anyCoursePass = true;
   fillLayers(
     student.programs.filter((s) => s.id !== gradId),
     false,
@@ -380,6 +401,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
   // mix category of each course: what it counts toward in an audit of the whole selection
   const layerOf = new Map(student.programs.map((p) => [p.id, p.layer]));
   const catOf = new Map<string, MixCategory>();
+  const continuingCodes = new Set<string>();
   {
     const a = runAudit();
     const direct = new Map<string, MixCategory>();
@@ -399,6 +421,9 @@ export function planDegree(input: PlannerInput): PlannerResult {
       return ds.includes("major") ? "major" : ds.includes("requirement") ? "requirement" : "flexible";
     };
     for (const code of [...codesChosen, ...lockedCodes]) catOf.set(code, resolve(code));
+    // CGS: courses for the school the student continues into
+    const contSets = new Set(student.programs.filter((p) => p.layer === "college" && !isCgsSet(student, p)).map((p) => p.id));
+    for (const x of a.assignments) if (contSets.has(x.setId)) continuingCodes.add(x.code);
   }
   const itemCat = (i: PlanItem): MixCategory => {
     if (i.code) return catOf.get(i.code) ?? "flexible";
@@ -434,7 +459,15 @@ export function planDegree(input: PlannerInput): PlannerResult {
     return cands[0] ?? null;
   };
   const ruleMatchesCode = (rule: TimingRule, code: string) => rulesFor(code, [rule], catalog, home).length > 0;
+  /** CGS: major and continuing-school courses start in year 3; the ones other planned courses build on may come earlier. */
+  const cgsWaits = (code: string, t: TermSlot) =>
+    !!student.cgs &&
+    yearOf(t.strm) <= CGS_CORE_YEARS &&
+    !coreCodes.has(code) &&
+    (catOf.get(code) === "major" || continuingCodes.has(code)) &&
+    (height.get(code) ?? 0) === 0;
   const timingOk = (code: string, t: TermSlot): boolean => {
+    if (cgsWaits(code, t)) return false;
     for (const r of rulesOf(code)) {
       const y = yearOf(t.strm);
       if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (r.maxYear != null && y > r.maxYear))) {
@@ -583,6 +616,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
   };
   const describe = (code: string, t: TermSlot, pred: OfferingPrediction) => {
     const w = chosen.get(code)!;
+    if (coreCodes.has(code)) return cgsCal && t.strm === cgsCal.summer ? "CGS students take a summer term after their first spring." : "Part of the CGS core.";
     const after = deps.get(code)!.filter((d) => placedAt.has(d)).sort();
     const picked = w.rank === 0 && !w.for.length ? "You picked this course. " : "";
     if (pred.probability < threshold) return `${picked}BU rarely runs it this term, so check the schedule before registering.`;
@@ -689,7 +723,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
         flags.push({ code: "MAJOR_CAP_RELAXED", courses: [code], strm: t.strm, reason: `${code} goes over ${mix.maxMajor} major courses in ${termLabel(t.strm)}: no other term works` });
       }
       if (!tier.timing && !timingOk(code, t)) {
-        const rs = rulesOf(code).map((r) => r.text).join("; ");
+        const rs = [...(cgsWaits(code, t) ? ["CGS students start their major in year 3"] : []), ...rulesOf(code).map((r) => r.text)].join("; ");
         flags.push({ code: "TIMING_RELAXED", courses: [code], strm: t.strm, reason: `${code} could not follow its timing rule (${rs}); placed in ${termLabel(t.strm)}` });
         extra += " Placed outside its usual timing to make room.";
       }
@@ -716,6 +750,17 @@ export function planDegree(input: PlannerInput): PlannerResult {
     flags.push({ code: "UNPLACED", courses: [code], reason: `Could not place ${code}: no term has room with its prerequisites met` });
   };
 
+  // CGS core first, each in its term (the earliest open term of years 1 and 2 when its own term has passed)
+  for (const k of core) {
+    if (placedAt.has(k.code) || !chosen.has(k.code)) continue;
+    const own = termOf(k.strm);
+    const t =
+      own && hasRoom(own, [k.code]) ? own
+      : terms.find((u) => u.kind !== "abroad" && yearOf(u.strm) <= CGS_CORE_YEARS && (!isSummer(u.strm) || u.strm === cgsCal?.summer) && hasRoom(u, [k.code]) && prereqOk(k.code, u.strm));
+    if (!t) continue;
+    const pred = offering(k.code, t.strm);
+    putIn(t, k.code, describe(k.code, t, pred), pred.probability);
+  }
   for (const code of order) place(code);
 
   // ------------------------------------------------------------ 3. fill
