@@ -427,7 +427,7 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
       {item.code && where !== RAIL && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
       {!item.code && (
         <>
-          <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose the course your advisor confirmed" : "Fill this slot"}</h5>
+          <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose course" : "Fill this slot"}</h5>
           <CoursePicker key={item.id} label={`Find a course for ${title}`}
             onPick={(c) => { setPlan((st) => addCourse(st, c, where, item.id)); onClose(); }} />
         </>

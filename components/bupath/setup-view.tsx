@@ -665,9 +665,8 @@ function OverCapacity({ cap, setup, onCancel }: { cap: CapacityResult; setup: Se
               const patch = alternativePatch(a.change);
               return (
                 <li key={a.change}>
-                  <Mark s={a.fits ? "done" : "left"} small label={a.fits ? "Fits" : "Closer"} />
                   <span className="alt-t">{a.change.charAt(0).toUpperCase() + a.change.slice(1)}</span>
-                  <span className="sm mu">{a.capacityCredits} credits of room</span>
+                  <span className="sm mu">{a.fits ? "Fits everything" : `${Math.max(0, cap.neededCredits - a.capacityCredits)} credits short`}</span>
                   {patch && <button type="button" className="btn s" onClick={() => setSetup((s) => ({ ...(s ?? setup), ...patch }))}>Use this</button>}
                 </li>
               );
