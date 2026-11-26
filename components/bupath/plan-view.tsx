@@ -83,31 +83,44 @@ export function PlanView() {
   const tracedItem = (it: UiItem) => !!hl && (it.for.some((f) => f.setId === hl) || (!!it.code && countsToward(plan.audit, it.code).some((c) => c.setId === hl)));
   const tracedCode = (code: string) => !!hl && countsToward(plan.audit, code).some((c) => c.setId === hl);
 
+  /* A mouse drags after a small move. A finger taps to open, swipes to scroll, and holds to pick a course up. */
   function onRowDown(e: RPointerEvent<HTMLElement>, id: string, from: Where) {
     if (e.button !== 0) return;
+    const touch = e.pointerType !== "mouse";
     const row = e.currentTarget, r = row.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
-    let started = false;
-    const move = (ev: PointerEvent) => {
-      if (!started) {
-        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5) return;
-        started = true;
-        document.body.classList.add("dragging");
-      }
-      const el = document.elementFromPoint(ev.clientX, ev.clientY);
+    let started = false, armed = !touch, x = sx, y = sy;
+    const hold = touch ? window.setTimeout(() => { armed = true; navigator.vibrate?.(10); place(x, y); }, 350) : 0;
+    const stopScroll = (ev: TouchEvent) => { if (armed) ev.preventDefault(); };
+    const place = (px: number, py: number) => {
+      if (!started) { started = true; document.body.classList.add("dragging"); }
+      const el = document.elementFromPoint(px, py);
       const term = el?.closest<HTMLElement>("[data-term]");
       const to = term && term.dataset.drop !== "no" ? (term.dataset.term as Where) : undefined;
-      const d = { id, from, x: ev.clientX, y: ev.clientY, ox: sx - r.left, oy: sy - r.top, w: r.width, h: r.height, to };
+      const d = { id, from, x: px, y: py, ox: sx - r.left, oy: sy - r.top, w: r.width, h: r.height, to };
       dragRef.current = d;
       setDrag(d);
     };
-    const up = () => {
+    const move = (ev: PointerEvent) => {
+      x = ev.clientX; y = ev.clientY;
+      const far = Math.hypot(x - sx, y - sy);
+      if (!armed) { if (far > 8) end(); return; } // a swipe before the hold: let the page scroll
+      if (!started && far < 5) return;
+      place(x, y);
+    };
+    const end = () => {
+      clearTimeout(hold);
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", end);
+      removeEventListener("touchmove", stopScroll);
       document.body.classList.remove("dragging");
-      const d = dragRef.current;
       dragRef.current = null;
       setDrag(null);
-      if (!started) { setSel((cur) => (cur === id ? null : id)); return; }
+    };
+    const up = () => {
+      const d = dragRef.current, moved = started;
+      end();
+      if (!moved) { setSel((cur) => (cur === id ? null : id)); return; }
       if (d?.to && d.to !== d.from) {
         dropRect.current = { id, left: d.x - d.ox, top: d.y - d.oy };
         setPlan((st) => moveItem(st, id, d.to!));
@@ -115,6 +128,8 @@ export function PlanView() {
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+    addEventListener("pointercancel", end);
+    if (touch) addEventListener("touchmove", stopScroll, { passive: false });
   }
 
   const titleOf = (it: UiItem) => (it.code ? info.get(it.code)?.title ?? "" : it.placeholder ?? "Open slot");
