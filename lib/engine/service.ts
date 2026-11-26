@@ -200,7 +200,7 @@ export function runPlan(
   const { student, built } = studentOf(data, s);
   const timing = timingOf(data, student);
   const startStrm = req.startStrm ?? nextTerm(nowOf(req), student.prefs.summer);
-  const r = planDegree({ catalog: data.catalog, student, startStrm, offering: data.offering, abroadPrograms: data.abroadPrograms, options: { ...req.options, timing } });
+  const r = planDegree({ catalog: data.catalog, student, startStrm, offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { ...req.options, timing } });
   const issues = validatePlan({ catalog: data.catalog, student, plan: r.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, auditResult: r.audit, timing });
   return { requirements: requirementsSummary(built), plan: r.plan, audit: r.audit, issues };
 }
@@ -219,4 +219,20 @@ export function lookupOfferings(data: EngineData, req: { courses: string[]; term
   const terms = req.terms?.length ? req.terms : (data.offeringTable?.terms.slice(0, 8) ?? []);
   if (req.courses.length * terms.length > MAX_OFFERING_LOOKUPS) throw new RequestError(`at most ${MAX_OFFERING_LOOKUPS} course-term pairs per request`);
   return { predictions: req.courses.flatMap((c) => terms.map((t) => data.offering(c, t))) };
+}
+
+/** Median sections a course runs in the fall and spring terms it ran, from the schedule history. */
+const sectionsCache = new WeakMap<object, ReadonlyMap<string, number>>();
+function typicalSections(data: EngineData): ReadonlyMap<string, number> | undefined {
+  const h = data.history;
+  if (!h) return undefined;
+  let m = sectionsCache.get(h);
+  if (m) return m;
+  const out = new Map<string, number>();
+  for (const [code, recs] of h.byCourse) {
+    const n = recs.filter((r) => r.sectionCount > 0 && (r.strm.endsWith("8") || r.strm.endsWith("1"))).map((r) => r.sectionCount).sort((a, b) => a - b);
+    if (n.length) out.set(code, n[Math.floor(n.length / 2)]);
+  }
+  sectionsCache.set(h, (m = out));
+  return m;
 }

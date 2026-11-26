@@ -12,6 +12,7 @@ import {
   firstFall,
   homeSchoolOf,
   LEVEL_ORDER_RULE,
+  LEVEL_RULE_IDS,
   nextRegularTerm,
   rulesFor,
   sameDeptLowerFirst,
@@ -170,7 +171,7 @@ export function validatePlan(input: ValidateInput): Issue[] {
                 severity: "error",
                 courses: [p.code, ...elsewhere],
                 strm: p.strm,
-                reason: `${p.code} must be taken with ${elsewhere.join(", ")} in the same term (or after it), but ${elsewhere.join(", ")} is in ${termLabel(placedTerms(elsewhere[0]).find((s) => s > p.strm)!)}`,
+                reason: `Move ${p.code} to ${termLabel(placedTerms(elsewhere[0]).find((s) => s > p.strm)!)} to take it alongside ${elsewhere.join(", ")}, its corequisite`,
               }
             : {
                 code: "COREQ_UNMET",
@@ -429,6 +430,7 @@ function checkPacing(
   // year windows, first fall, final year
   for (const p of ug) {
     for (const r of rulesFor(p.code, timing, catalog, home)) {
+      if (LEVEL_RULE_IDS.has(r.id)) continue; // level defaults steer placement only
       const y = yearOf(p.strm);
       let broken = false;
       let why = "";

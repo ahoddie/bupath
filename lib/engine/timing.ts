@@ -74,6 +74,9 @@ export interface TimingRule {
 }
 
 /** CAS World Languages & Literatures department codes whose 1xx–2xx courses run as sequences. */
+/** Level defaults: placement only, never the reason shown for a course. */
+export const LEVEL_RULE_IDS = new Set(["intro-early", "upper-level-later", "graduate-level-later"]);
+
 export const LANGUAGE_DEPTS = ["LC", "LF", "LG", "LH", "LI", "LJ", "LK", "LN", "LP", "LR", "LS", "LT", "LW", "LY", "LZ"];
 
 export const DEFAULT_TIMING: TimingRule[] = [
@@ -99,11 +102,10 @@ export const DEFAULT_TIMING: TimingRule[] = [
     id: "second-year-writing",
     kind: "year_window",
     match: { filter: { school: "CAS", dept: "WR", min_number: 150, max_number: 159 } },
-    minYear: 2,
     maxYear: 2,
     issueCode: "SECOND_YEAR_WRITING_OFF_YEAR",
     severity: "warning",
-    text: "second-year writing course (WR 15x) in year 2",
+    text: "writing course (WR 15x) after the first-year seminar, by the end of year 2",
   },
   {
     id: "language-sequence",
@@ -120,6 +122,34 @@ export const DEFAULT_TIMING: TimingRule[] = [
     issueCode: "CAPSTONE_BEFORE_FINAL_YEAR",
     severity: "warning",
     text: "capstone, thesis or senior seminar in the final year",
+  },
+  // level defaults: soft placement rules, the more specific rules above win
+  {
+    id: "intro-early",
+    kind: "year_window",
+    match: { filter: { min_number: 100, max_number: 199 } },
+    maxYear: 2,
+    issueCode: "LEVEL_ORDER",
+    severity: "info",
+    text: "100-level courses by the end of year 2",
+  },
+  {
+    id: "upper-level-later",
+    kind: "year_window",
+    match: { filter: { min_number: 400, max_number: 499 } },
+    minYear: 2,
+    issueCode: "LEVEL_ORDER",
+    severity: "info",
+    text: "400-level courses from year 2",
+  },
+  {
+    id: "graduate-level-later",
+    kind: "year_window",
+    match: { filter: { min_number: 500, max_number: 599 } },
+    minYear: 3,
+    issueCode: "LEVEL_ORDER",
+    severity: "info",
+    text: "500-level courses from year 3",
   },
 ];
 

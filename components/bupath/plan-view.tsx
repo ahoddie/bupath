@@ -5,13 +5,15 @@ import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, RefreshCw
 import { useCourseInfo } from "../../lib/bupath/courses";
 import { LAYER_LABEL, shortProgramName } from "../../lib/bupath/labels";
 import {
-  addCourse, addOpenSlot, addTerm, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
-  itemCredits, moveItem, pct, programsCounting, removeItem, requirementLabel, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
+  addCourse, addOpenSlot, addTerm, advisorSlots, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
+  itemCredits, moveItem, pct, programsCounting, removeItem, requirementLabel, setConfirmed, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
   type HistoryEntry, type PlanState, type Setup, type UiItem, type ViewTerm, type Where,
 } from "../../lib/bupath/model";
 import { setPlan, useApp, useCheck } from "../../lib/bupath/store";
 import type { Issue } from "../../lib/bupath/api";
 import type { Strm } from "../../lib/engine/types";
+import type { Severity } from "../../lib/engine/validate";
+import { Checkbox } from "./fields";
 import { GradCap } from "./logo";
 import { Bar, CoursePicker, ErrorNote, HubTags, IssueList, IssueMark, KindTag, Loading, Mark, STATUS_TEXT, SW, StackBar } from "./ui";
 
@@ -34,6 +36,7 @@ export function PlanView() {
   const check = useCheck();
   const now = termAt(new Date());
   const [sel, setSel] = useState<string | null>(null);
+  const [focus, setFocus] = useState<Severity | null>(null);
   const [hl, setHl] = useState("");
   const [preOpen, setPreOpen] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -222,7 +225,8 @@ export function PlanView() {
           {highlights.map((h) => <button key={h.id} aria-pressed={hl === h.id} onClick={() => setHl(h.id)}>{h.label}<KindTag kind={h.kind} /></button>)}
         </div>
         <span className="row pv-st">
-          <CheckStatus issues={plan.issues} state={check.state} error={check.error} retry={check.retry} />
+          <CheckStatus issues={plan.issues} state={check.state} error={check.error} retry={check.retry} focus={focus}
+            onFocus={(f) => { setFocus(f); setSel(null); }} />
           <span className="sm mu">{termLabel(first)} to {grad ? termLabel(grad) : termLabel(plan.targetGraduationStrm)} · {plan.requirements.totalCredits} credits</span>
         </span>
       </div>
@@ -273,6 +277,7 @@ export function PlanView() {
         <aside className="pv-rail" aria-label="Details">
           {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={() => setSel(null)} />
             : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={() => setSel(null)} />
+            : focus ? <IssuePanel plan={plan} severity={focus} onPick={setSel} onClose={() => setFocus(null)} />
             : (
               <>
                 <Overview plan={plan} checking={check.state === "checking"} />
@@ -298,16 +303,46 @@ export function PlanView() {
   );
 }
 
-function CheckStatus({ issues, state, error, retry }: { issues: Issue[]; state: string; error?: string; retry?: () => void }) {
+function CheckStatus({ issues, state, error, retry, focus, onFocus }: {
+  issues: Issue[]; state: string; error?: string; retry?: () => void; focus: Severity | null; onFocus: (f: Severity | null) => void;
+}) {
   if (state === "checking") return <Loading inline>Checking your plan</Loading>;
   if (state === "error") return <span className="row ck-err" role="alert"><IssueMark severity="error" small /><span className="sm">The latest check is waiting: {error}</span>{retry && <button className="btn s" onClick={retry}><RefreshCw strokeWidth={SW} />Check again</button>}</span>;
   const n = { error: issues.filter((i) => i.severity === "error").length, warning: issues.filter((i) => i.severity === "warning").length };
   return (
     <span className="row ck" aria-live="polite">
-      {n.error > 0 && <span className="ck-n"><IssueMark severity="error" small />{n.error} to change</span>}
-      {n.warning > 0 && <span className="ck-n"><IssueMark severity="warning" small />{n.warning} to look at</span>}
+      {n.error > 0 && <button type="button" className="ck-n ck-b" aria-pressed={focus === "error"} onClick={() => onFocus(focus === "error" ? null : "error")}><IssueMark severity="error" small />{n.error} to change</button>}
+      {n.warning > 0 && <button type="button" className="ck-n ck-b" aria-pressed={focus === "warning"} onClick={() => onFocus(focus === "warning" ? null : "warning")}><IssueMark severity="warning" small />{n.warning} to look at</button>}
       {!n.error && !n.warning && <span className="ck-n"><Mark s="done" small />Plan checks out</span>}
     </span>
+  );
+}
+
+/** The issues behind one of the header counts; a row opens the course it is about. */
+function IssuePanel({ plan, severity, onPick, onClose }: { plan: PlanState; severity: Severity; onPick: (id: string) => void; onClose: () => void }) {
+  const list = plan.issues.filter((i) => i.severity === severity);
+  const itemFor = (i: Issue) => {
+    for (const code of i.courses) {
+      for (const t of plan.terms) {
+        if (i.strm && t.strm !== i.strm) continue;
+        const it = t.items.find((x) => x.code === code);
+        if (it) return it;
+      }
+    }
+    // an open requirement: its card in To place
+    return plan.rail.find((x) => x.for.some((f) => f.setId === i.setId && f.path === i.path)) ?? null;
+  };
+  return (
+    <div className="cd">
+      <div className="cd-h"><span className="h2">{severity === "error" ? "To change" : "To look at"}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
+      <ul className="iss ip">
+        {list.map((i, k) => {
+          const it = itemFor(i);
+          const body = <><IssueMark severity={i.severity} small /><span>{i.strm && <span className="ip-t">{termLabel(i.strm)}</span>}{i.reason}</span></>;
+          return <li key={i.code + k} className={i.severity}>{it ? <button type="button" className="ip-b" onClick={() => onPick(it.id)}>{body}</button> : body}</li>;
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -381,10 +416,15 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
       <h5>Justification</h5>
       <p className="sm">{item.movedFrom ? `You moved this from ${item.movedFrom === RAIL ? "To place" : termLabel(item.movedFrom)}. ` : ""}{item.reason}</p>
       <CountsToward plan={plan} code={item.code} fallback={item.for} />
+      {item.code && (item.confirmed || advisorSlots(plan, item).length > 0) && (
+        <div className="cd-ok">
+          <Checkbox checked={!!item.confirmed} onChange={(v) => setPlan((st) => setConfirmed(st, item.id, v))}>Confirmed with an advisor</Checkbox>
+        </div>
+      )}
       {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}
       {!item.code && (
         <>
-          <h5>Fill this slot</h5>
+          <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose the course your advisor confirmed" : "Fill this slot"}</h5>
           <CoursePicker key={item.id} label={`Find a course for ${title}`}
             onPick={(c) => { setPlan((st) => addCourse(st, c, where, item.id)); onClose(); }} />
         </>

@@ -179,22 +179,26 @@ const withIds = (items: PlanItem[]): UiItem[] => items.map((it) => ({ ...it, id:
 export function fromEngine(r: { requirements: RequirementsSummary; plan: Plan; audit: AuditResult; issues: Issue[] }, student: StudentInput): PlanState {
   return {
     terms: r.plan.terms.map((t) => ({ ...t, items: withIds(t.items) })),
-    rail: unfitted(r), flags: r.plan.flags, targetGraduationStrm: r.plan.targetGraduationStrm, requirements: r.requirements,
+    rail: unfitted(r, new Set(r.plan.terms.flatMap((t) => t.items.map((i) => i.code).filter((c): c is string => !!c)))), flags: r.plan.flags, targetGraduationStrm: r.plan.targetGraduationStrm, requirements: r.requirements,
     rev: 0, issues: r.issues, audit: r.audit, checkedKey: checkKey({ rev: 0 }, student), builtAt: new Date().toISOString(),
   };
 }
 
 /** One open card per course a requirement still needs, waiting in "To place" for a term. */
-function unfitted(r: { audit: AuditResult; issues: Issue[] }): UiItem[] {
+function unfitted(r: { audit: AuditResult; issues: Issue[] }, planned: ReadonlySet<string> = new Set()): UiItem[] {
   const slots = new Map(r.audit.sets.flatMap((s) => s.open.map((o) => [`${o.setId}|${o.path}`, o] as const)));
   const out: UiItem[] = [];
   for (const i of r.issues) {
-    if (i.code !== "REQUIREMENT_UNPLANNED" || !i.setId || i.path === undefined) continue;
+    const review = i.code === "REQUIREMENT_NEEDS_REVIEW";
+    if ((i.code !== "REQUIREMENT_UNPLANNED" && !review) || !i.setId || i.path === undefined) continue;
     const o = slots.get(`${i.setId}|${i.path}`);
     if (!o || o.missingCourses <= 0) continue;
+    // a slot that names one course already in a term is a counting question, not a course to place
+    if (o.namedOptions.length === 1 && !o.filters.length && planned.has(o.namedOptions[0])) continue;
     const each = Math.max(1, Math.round(o.missingCredits / o.missingCourses));
+    const label = review ? `To confirm with an advisor: ${o.label}` : o.label;
     for (let n = 0; n < o.missingCourses; n++)
-      out.push({ id: newId("p"), code: null, placeholder: o.label, credits: each, for: [{ setId: o.setId, path: o.path }], reason: i.reason });
+      out.push({ id: newId("p"), code: null, placeholder: label, credits: each, for: [{ setId: o.setId, path: o.path }], reason: i.reason });
   }
   return out;
 }
@@ -256,18 +260,44 @@ export function addCourse(p: PlanState, c: { code: string; credits: number; titl
   let next = existing ? without(p, existing.item.id) : p;
   let at: number | undefined;
   let forReq: UiItem["for"] = existing?.item.for ?? [];
+  let confirmed = existing?.item.confirmed;
   if (replace) {
     const f = findItem(next, replace);
     if (f && f.where !== "rail") at = next.terms.find((t) => t.strm === f.where)!.items.findIndex((x) => x.id === replace);
     if (f && !existing) forReq = f.item.for;
+    // a course chosen for a requirement to confirm with an advisor counts toward it
+    if (f && ADVISOR.test(f.item.placeholder ?? "")) { forReq = f.item.for; confirmed = true; }
     next = without(next, replace);
   }
   const item: UiItem = {
-    id: existing?.item.id ?? newId("p"), code: c.code, credits: c.credits, for: forReq,
+    id: existing?.item.id ?? newId("p"), code: c.code, credits: c.credits, for: forReq, ...(confirmed ? { confirmed } : {}),
     reason: existing?.item.reason ?? (replace ? `You chose ${c.code} for this slot` : `You added ${c.code}`),
     addedByStudent: !existing || existing.item.addedByStudent, movedFrom: existing ? existing.item.movedFrom ?? existing.where : undefined,
   };
   return bump(put(next, item, to, at));
+}
+
+const ADVISOR = /^To confirm with an advisor: /;
+
+/** The student marks (or unmarks) a course as confirmed with an advisor for the requirements it is placed for. */
+export function setConfirmed(p: PlanState, id: string, confirmed: boolean): PlanState {
+  const f = findItem(p, id);
+  if (!f || !f.item.code) return p;
+  const item: UiItem = { ...f.item, confirmed };
+  if (!confirmed) delete item.confirmed;
+  const swap = (xs: UiItem[]) => xs.map((x) => (x.id === id ? item : x));
+  return bump({ ...p, terms: p.terms.map((t) => ({ ...t, items: swap(t.items) })), rail: swap(p.rail) });
+}
+
+/** Requirements in `for` that the audit cannot check on its own. */
+export function advisorSlots(p: PlanState, item: UiItem): UiItem["for"] {
+  const nodes = new Map<string, boolean>();
+  const walk = (setId: string, n: { path: string; status: string; children?: unknown[] }) => {
+    nodes.set(`${setId}|${n.path}`, n.status === "unresolved" || /^Confirmed with an advisor/.test((n as { reason?: string }).reason ?? ""));
+    (n.children as typeof n[] | undefined)?.forEach((c) => walk(setId, c));
+  };
+  for (const s of p.audit?.sets ?? []) walk(s.setId, s.root as never);
+  return item.for.filter((f) => nodes.get(`${f.setId}|${f.path}`));
 }
 
 export function addOpenSlot(p: PlanState, to: Strm, placeholder = "Free elective"): PlanState {

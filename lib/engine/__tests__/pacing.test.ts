@@ -132,9 +132,10 @@ describe("planner pacing", () => {
     expect(at("CAS FY 101")!.reason).toMatch(/This runs in your first fall\.$/);
   });
 
-  it("puts WR 15x in year 2", () => {
-    expect(year(at("CAS WR 150")!.strm)).toBe(2);
-    expect(at("CAS WR 150")!.reason).toMatch(/^Second-year writing belongs in year 2\.$/);
+  it("puts WR 15x after WR 120, by the end of year 2", () => {
+    expect(at("CAS WR 150")!.strm > at("CAS WR 120")!.strm).toBe(true);
+    expect(year(at("CAS WR 150")!.strm)).toBeLessThanOrEqual(2);
+    expect(at("CAS WR 150")!.reason).toMatch(/^Follows your first-year writing seminar\.$/);
   });
 
   it("runs the language sequence in consecutive terms", () => {

@@ -156,6 +156,8 @@ export function evalPrereq(node: RuleNode | null | undefined, ctx: PrereqContext
   if (!node) return { met: true, assumed: [], missing: [] };
   const has = (code: string) => {
     if (ctx.done.has(code)) return true;
+    // a CGS London section (CGS RH 104E) meets a requisite that names the Boston code
+    if (code.startsWith("CGS ") && ctx.done.has(`${code}E`)) return true;
     for (const d of ctx.done) if (sameCourse(code, d, ctx.catalog)) return true;
     return false;
   };

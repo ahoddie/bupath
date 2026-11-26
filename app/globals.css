@@ -552,6 +552,7 @@ label.file-up { position: relative; cursor: pointer; justify-self: start; }
 .ck-err { gap: 8px; }
 .t-iss { padding: 6px 12px; border-bottom: 1px solid var(--rule); background: var(--paper); }
 .cd-iss { margin-top: 10px; }
+.cd-ok { margin-top: 12px; }
 .crow.hist { cursor: pointer; }
 .crow.has-error { box-shadow: inset 2px 0 0 var(--ink); }
 .crow.has-error.sel { box-shadow: inset 4px 0 0 var(--ink); }
@@ -580,3 +581,14 @@ label.file-up { position: relative; cursor: pointer; justify-self: start; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* header counts open the matching issues in the side panel */
+.ck-b { height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-s); font: inherit; color: inherit; background: none; cursor: pointer; }
+.ck-b:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
+.ck-b[aria-pressed="true"] { border-color: var(--ink); }
+.ip { margin-top: 8px; }
+.ip li:has(> .ip-b) { display: block; padding: 0; }
+.ip-b { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 8px; align-items: start; width: 100%; padding: 6px 4px; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: var(--r-s); cursor: pointer; }
+.ip-b:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
+.ip-b > .im { margin-top: 3px; }
+.ip-t { display: block; font-size: 13px; color: var(--ink-2); }

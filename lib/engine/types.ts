@@ -42,6 +42,8 @@ export type HubCode =
 interface NodeBase {
   label?: string | null;
   note?: string | null;
+  /** A condition on courses counted elsewhere in the program ("at least three must be 300+"), not extra courses. Read from the label when absent. */
+  overlap?: boolean;
   source_url?: string | null;
 }
 
@@ -372,6 +374,8 @@ export interface PlanItem {
   locked?: boolean;
   /** Requirement set ids and node paths this item was placed for. */
   for: { setId: string; path: string }[];
+  /** The student confirmed (with an advisor) that this course meets the requirements in `for` the audit cannot check. */
+  confirmed?: boolean;
   /** Calibrated offering probability in this term, when known. */
   probability?: number;
   reason: string;

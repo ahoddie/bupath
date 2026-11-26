@@ -55,6 +55,8 @@ export interface PoolCourse {
   status: PoolStatus;
   source: CourseSource | "plan";
   strm?: Strm;
+  /** "setId|path" of requirements the student confirmed this course meets (ones the audit cannot check). */
+  confirmedFor?: string[];
 }
 
 export interface PoolOptions {
@@ -91,7 +93,11 @@ export function buildPool(
   const placeholders: PoolCourse[] = [];
   for (const t of plan?.terms ?? []) {
     t.items.forEach((it, i) => {
-      if (it.code) raw.push({ code: it.code, credits: it.credits, status: "planned", source: "plan", strm: t.strm });
+      if (it.code)
+        raw.push({
+          code: it.code, credits: it.credits, status: "planned", source: "plan", strm: t.strm,
+          ...(it.confirmed && it.for.length ? { confirmedFor: it.for.map((f) => `${f.setId}|${f.path}`) } : {}),
+        });
       // placeholders (free electives, abroad coursework) count toward the total but match no requirement
       else placeholders.push({ key: `placeholder:${t.strm}:${i}`, code: `placeholder:${it.placeholder ?? ""}`, credits: it.credits, status: "planned", source: "plan", strm: t.strm });
     });
@@ -274,6 +280,17 @@ interface Slot {
   hasUnresolvedOption: boolean;
   gates: Gate[];
   group?: string;
+  /** Checks courses the set already counts (and takes its own only when none qualify). */
+  overlap: boolean;
+}
+
+/** "At least one of the eight must be a seminar", "three of which must be 300+": a condition on courses counted elsewhere. */
+const OVERLAP_LABEL =
+  /^(at least|no fewer than)\b|\b(of which|of these|of those|of the [\w-]+( [\w-]+)? (courses|electives))\b.*\bmust\b|^the remaining .*\bmust\b|\bmust (be|have|include) (a|an|at|in|numbered)\b/i;
+export function isOverlapNode(node: RuleNode, path: string): boolean {
+  if (node.overlap !== undefined) return node.overlap;
+  if (path === "0" || node.type === "course") return false;
+  return OVERLAP_LABEL.test(node.label ?? "");
 }
 
 type Tpl =
@@ -329,6 +346,7 @@ function compile(tree: RuleNode, cpc: number): Compiled {
       hasUnresolvedOption: resolved.length < leaves.length,
       gates: single ? [] : scopeGates,
       group,
+      overlap: isOverlapNode(node, path),
     };
     slots.push(slot);
     return { kind: "slot", slot };
@@ -509,6 +527,7 @@ interface SolveContext {
   /** extra cost per pool key (contention with later capped sets) */
   penalty: Map<string, number>;
   reuse: boolean;
+  setId?: string;
 }
 
 function leafMatch(code: string, leaves: Leaf[], catalog: Catalog): boolean {
@@ -542,8 +561,10 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
   for (const s of alt.slots) {
     const v = g.addNode();
     slotNode.set(s.id, v);
-    if (!s.unresolved && s.units > 0) g.addEdge(v, sink, s.units, 0);
+    if (!s.unresolved && s.units > 0 && !s.overlap) g.addEdge(v, sink, s.units, 0);
   }
+  const counted = alt.slots.filter((s) => !s.overlap);
+  const checks = alt.slots.filter((s) => s.overlap && !s.unresolved);
   const gateIn = new Map<string, number>();
   const gateOut = new Map<string, number>();
   const gateSlotEdges: { gate: string; slot: number; h: [number, number] }[] = [];
@@ -566,7 +587,7 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
   };
 
   for (const c of pool) {
-    const targets = alt.slots
+    const targets = counted
       .map((s) => ({ s, how: slotAccepts(s, c.code, catalog) }))
       .filter((x) => x.how !== null);
     if (!targets.length) continue;
@@ -585,8 +606,9 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
     } else {
       g.addEdge(source, v, cap, prefCost);
     }
-    // every course earns a base reward so zero-credit labs still fill their slots
-    const reward = -(1000 * c.credits + 100);
+    // every course earns a base reward so zero-credit labs still fill their slots;
+    // one that also meets an "at least N must…" condition earns a little more
+    const reward = -(1000 * c.credits + 100) - 10 * checks.filter((s) => slotAccepts(s, c.code, catalog) === "direct").length;
     const gatesUsed = new Set<string>();
     for (const { s, how } of targets) {
       if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward) });
@@ -634,13 +656,40 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
     }
   }
 
+  // requirements the audit cannot check: courses the student confirmed for them fill them
+  if (ctx.setId)
+    for (const s of alt.slots) {
+      if (!s.unresolved && !s.hasUnresolvedOption) continue;
+      const f = fills.get(s.id)!;
+      for (const c of pool) {
+        if (slotMissing(s, f, cpc, catalog).courses === 0) break;
+        if (!c.confirmedFor?.includes(`${ctx.setId}|${s.path}`) || f.keys.includes(c.key)) continue;
+        if (!ctx.reuse && used.has(c.key)) continue;
+        add(s.id, c.key);
+      }
+    }
+
+  // conditions: courses this set already counts first, then a course of their own
+  for (const s of checks) {
+    const f = fills.get(s.id)!;
+    for (const pass of [true, false])
+      for (const c of pool) {
+        if (f.keys.length >= s.units) break;
+        if (used.has(c.key) !== pass || f.keys.includes(c.key)) continue;
+        if (slotAccepts(s, c.code, catalog) !== "direct") continue;
+        f.keys.push(c.key);
+        f.credits += c.credits;
+        if (!pass) used.set(c.key, 1);
+      }
+  }
+
   let missingCredits = 0;
   let missingCourses = 0;
   let unresolvedCredits = 0;
   for (const s of alt.slots) {
     const m = slotMissing(s, fills.get(s.id)!, cpc, catalog);
-    if (s.unresolved || (m.courses > 0 && s.hasUnresolvedOption)) {
-      unresolvedCredits += s.unresolved ? (s.credits ?? s.units * cpc) : m.credits;
+    if ((s.unresolved && m.courses > 0) || (m.courses > 0 && s.hasUnresolvedOption)) {
+      unresolvedCredits += m.credits;
     } else {
       missingCredits += m.credits;
       missingCourses += m.courses;
@@ -752,9 +801,12 @@ function buildResult(
       let unresolvedCredits = 0;
       let missingCredits = m.credits;
       let missingCourses = m.courses;
-      if (s.unresolved) {
+      if (s.unresolved && courses.length && !m.courses && !m.credits) {
+        status = worst(courses.map((c) => (c.status === "completed" ? "satisfied" : c.status === "in_progress" ? "in_progress" : "in_plan")));
+        reason = `Confirmed with an advisor: ${list}`;
+      } else if (s.unresolved) {
         status = "unresolved";
-        unresolvedCredits = s.credits ?? s.units * cpc;
+        unresolvedCredits = m.credits;
         missingCredits = 0;
         missingCourses = 0;
         reason = `The engine cannot read this Bulletin line yet: "${s.label}". Check it with an advisor.`;
@@ -912,7 +964,7 @@ export function audit(input: AuditInput): AuditResult {
         for (const c of pool) if (!c.strm || c.strm < gradStart) sourceGates.set(c.key, { id: "shared_credits", cap });
     }
     const comp = compiled.get(set.id)!;
-    const sol = solveSet(comp, { catalog, cpc, pool, sourceGates, penalty, reuse: set.reuseWithinSet ?? set.layer === "hub" }, limit);
+    const sol = solveSet(comp, { catalog, cpc, pool, sourceGates, penalty, reuse: set.reuseWithinSet ?? set.layer === "hub", setId: set.id }, limit);
     const root = buildResult(comp.root, sol, byKey, cpc, catalog, true);
 
     const used = new Set<string>();
@@ -930,7 +982,7 @@ export function audit(input: AuditInput): AuditResult {
     const open: OpenSlot[] = [];
     for (const s of sol.alt.slots) {
       const m = slotMissing(s, sol.fills.get(s.id)!, cpc, catalog);
-      if (m.courses === 0 && m.credits === 0 && !s.unresolved) continue;
+      if (m.courses === 0 && m.credits === 0) continue;
       open.push({
         setId: set.id,
         layer: set.layer,
@@ -942,8 +994,8 @@ export function audit(input: AuditInput): AuditResult {
           ...s.gates.flatMap((g) => g.leaves.filter((l) => l.kind === "course").map((l) => (l as { code: string }).code)),
         ],
         filters: s.leaves.filter((l) => l.kind === "pattern" && !isUnresolvedFilter(l.filter)).map((l) => (l as { filter: PatternFilter }).filter),
-        missingCourses: s.unresolved ? s.units : m.courses,
-        missingCredits: s.unresolved ? (s.credits ?? s.units * cpc) : m.credits,
+        missingCourses: m.courses,
+        missingCredits: m.credits,
         unresolved: s.unresolved,
         accepts: (code) => slotAccepts(s, code, catalog) !== null,
       });
