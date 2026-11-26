@@ -3,12 +3,15 @@
  * loaded. JSON in and out, nothing stored.
  *
  *   { codes: ["CAS EC 101", ...] }            -> { courses: CourseInfo[] }   (lookup, at most 400)
- *   { q: "micro", hub?: "QR2", dept?: "CAS EC", limit?: 40, offset?: 0 }
+ *   { q: "intro micro", hub?: "QR2", dept?: "CAS EC", limit?: 40, offset?: 0 }
  *                                              -> { courses, total, catalogSource }
+ *
+ * Search is ranked and typo-tolerant (lib/engine/course-search.ts). Each
+ * searched course carries the title ranges the query matched.
  */
 import "server-only";
-import { catalogIndex } from "@/lib/engine/catalog-index";
-import { engineData } from "@/lib/engine/node/engine-data";
+import { courseSearchIndex, searchCourses } from "@/lib/engine/course-search";
+import { engineData, type EngineData } from "@/lib/engine/node/engine-data";
 import type { Course } from "@/lib/engine/types";
 
 export interface CourseInfo {
@@ -22,6 +25,10 @@ export interface CourseInfo {
   prerequisitesRaw?: string | null;
   catalogYears: string[];
   bulletinUrl?: string | null;
+  /** Search only: [start, end) ranges of the title the query matched. */
+  titleMatches?: [number, number][];
+  /** Search only: the code itself matched. */
+  codeMatch?: boolean;
 }
 
 export interface CourseSearchResponse {
@@ -43,20 +50,12 @@ const info = (c: Course): CourseInfo => ({
   bulletinUrl: c.bulletinUrl ?? null,
 });
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+const searchIndex = (data: EngineData) =>
+  courseSearchIndex(data.catalog, { currentCatalogYear: data.currentCatalogYear, history: data.history });
 
-/** Lower is better: exact code, code prefix, number prefix, title word, title anywhere. */
-function rank(c: Course, q: string): number {
-  const code = c.code.toLowerCase();
-  if (code === q) return 0;
-  if (code.startsWith(q)) return 1;
-  const rest = code.slice(code.indexOf(" ") + 1); // "cs 111"
-  if (rest.startsWith(q)) return 2;
-  if (code.includes(q)) return 3;
-  const title = c.title.toLowerCase();
-  if (title.startsWith(q) || title.includes(` ${q}`)) return 4;
-  if (title.includes(q)) return 5;
-  return -1;
+/** Builds the search index after a response goes out, so the first search finds it ready. */
+function warm(data: EngineData) {
+  setTimeout(() => searchIndex(data), 0);
 }
 
 export async function POST(request: Request) {
@@ -73,34 +72,17 @@ export async function POST(request: Request) {
   if (Array.isArray(body.codes)) {
     const codes = body.codes.filter((c): c is string => typeof c === "string").slice(0, 400);
     const courses = codes.map((c) => catalog.get(c)).filter((c): c is Course => !!c).map(info);
+    warm(data);
     return Response.json({ courses, total: courses.length, catalogSource: data.catalogSource } satisfies CourseSearchResponse);
   }
 
-  const q = typeof body.q === "string" ? norm(body.q) : "";
+  const q = typeof body.q === "string" ? body.q.slice(0, 200) : "";
   const hub = typeof body.hub === "string" && body.hub ? body.hub : null;
   const dept = typeof body.dept === "string" && body.dept ? body.dept : null;
   const limit = Math.min(100, Math.max(1, Number(body.limit) || 40));
   const offset = Math.max(0, Number(body.offset) || 0);
 
-  const idx = catalogIndex(catalog);
-  let pool = idx.all;
-  if (hub) pool = idx.byHub.get(hub) ?? [];
-  if (dept) {
-    const inDept = new Set(idx.byDept.get(dept) ?? []);
-    pool = pool.filter((k) => inDept.has(k));
-  }
-
-  const hits: { c: Course; r: number }[] = [];
-  for (const k of pool) {
-    const c = catalog.get(k);
-    if (!c) continue;
-    const r = q ? rank(c, q) : 6;
-    if (r >= 0) hits.push({ c, r });
-  }
-  hits.sort((a, b) => a.r - b.r || a.c.level - b.c.level || a.c.code.localeCompare(b.c.code));
-  return Response.json({
-    courses: hits.slice(offset, offset + limit).map((h) => info(h.c)),
-    total: hits.length,
-    catalogSource: data.catalogSource,
-  } satisfies CourseSearchResponse);
+  const r = searchCourses(searchIndex(data), q, { hub, dept, limit, offset });
+  const courses = r.hits.map((h) => ({ ...info(catalog.get(h.code)!), titleMatches: h.titleMatches, codeMatch: h.codeMatch }));
+  return Response.json({ courses, total: r.total, catalogSource: data.catalogSource } satisfies CourseSearchResponse);
 }
