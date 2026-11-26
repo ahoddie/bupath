@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { useCourseInfo } from "../../lib/bupath/courses";
 import { api } from "../../lib/bupath/api";
@@ -39,6 +39,19 @@ export function PlanView() {
   const now = termAt(new Date());
   const [sel, setSel] = useState<string | null>(null);
   const [focus, setFocus] = useState<Severity | null>(null);
+  /* On a narrow screen the details sit below every term: picking a course brings them into view, closing them goes back to the course. */
+  const railRef = useRef<HTMLElement>(null);
+  const narrowScroll = (): ScrollBehavior | null =>
+    !window.matchMedia("(max-width: 960px)").matches ? null : window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  useEffect(() => {
+    const behavior = sel ? narrowScroll() : null;
+    if (behavior) railRef.current?.scrollIntoView({ behavior, block: "start" });
+  }, [sel]);
+  const closeDetail = () => {
+    const behavior = narrowScroll(), id = sel;
+    setSel(null);
+    if (behavior && id) document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior, block: "center" });
+  };
   const [hl, setHl] = useState("");
   const [preOpen, setPreOpen] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -276,9 +289,9 @@ export function PlanView() {
             <div><div className="h3">Graduation</div><div className="sm mu">{grad ? termLabel(grad) : "Still to plan"}{grad && grad > plan.targetGraduationStrm ? ` · your target is ${termLabel(plan.targetGraduationStrm)}` : ""}</div></div>
           </div>
         </div>
-        <aside className="pv-rail" aria-label="Details">
-          {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={() => setSel(null)} />
-            : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={() => setSel(null)} />
+        <aside className="pv-rail" aria-label="Details" ref={railRef}>
+          {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={closeDetail} />
+            : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={closeDetail} />
             : focus ? <IssuePanel plan={plan} severity={focus} onPick={setSel} onClose={() => setFocus(null)} />
             : (
               <>

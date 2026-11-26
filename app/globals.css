@@ -64,6 +64,13 @@ svg.lucide { flex: none; }
 .nav a:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
 .nav a[aria-current="page"] { border-color: var(--ink); }
 .top .spacer { flex: 1; }
+/* phones: logo and plan menu on the first row, the four pages on a row of their own */
+@media (max-width: 640px) {
+  :root { --top: 100px; }
+  .top { flex-wrap: wrap; align-content: center; gap: 0 12px; padding: 0 16px; }
+  .top .nav { order: 3; width: 100%; justify-content: space-between; }
+  .nav a { padding: 0 10px; }
+}
 .av { width: 32px; height: 32px; border: 1px solid var(--ink); border-radius: var(--r-s); display: grid; place-items: center; font-size: 13px; font-weight: 600; }
 
 /* logo */
@@ -195,6 +202,18 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .yr-t > .summer { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; }
 .yr-t > .summer > .th, .yr-t > .summer > .add, .yr-t > .summer > .slot { grid-column: 1 / -1; }
 .yr-t > .summer > .crow:nth-of-type(even) { border-left: 1px solid var(--rule); }
+/* phones: the year label sits above its terms, and each term takes the full width */
+@media (max-width: 640px) {
+  .pv, .pv-body { grid-template-columns: minmax(0, 1fr); }
+  .pv-bar { padding: 10px 16px; }
+  .pv-bar .seg { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+  .pv-bar .seg button { flex: none; white-space: nowrap; }
+  .pv-main { padding: 12px 16px 32px; }
+  .yr { grid-template-columns: 1fr; gap: 8px; }
+  .yr-h { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding-top: 0; }
+  .yr-t, .yr-t > .summer { grid-template-columns: 1fr; }
+  .yr-t > .summer > .crow:nth-of-type(even) { border-left: 0; }
+}
 .addsum { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; margin: 8px 0 0 -8px; border-radius: var(--r-s); font-size: 13px; color: var(--ink-2); width: max-content; }
 .addsum:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
 .addsum svg { width: 14px; height: 14px; }
@@ -602,7 +621,7 @@ label.file-up { position: relative; cursor: pointer; justify-self: start; }
   .crow.cs-r { grid-template-columns: 20px 92px minmax(0, 1fr) 24px; }
   .crow.cs-r .cs-t, .crow.cs-r > .sm { display: none; }
   .pv-body { grid-template-columns: 1fr; }
-  .pv-rail { border-left: 0; border-top: 1px solid var(--ink); }
+  .pv-rail { border-left: 0; border-top: 1px solid var(--ink); scroll-margin-top: var(--top); }
   .pv { height: auto; }
   .pg-cols, .x-grid { grid-template-columns: 1fr; }
   .stats { grid-template-columns: 1fr 1fr; }
