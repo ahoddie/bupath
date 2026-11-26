@@ -1,0 +1,222 @@
+/**
+ * The engine's request surface: one function per operation, plain JSON in and
+ * out. Each takes the process-wide `EngineData` (catalog, requirement files,
+ * offering table) and does only the work the student's own data needs.
+ * `app/api/engine/[op]/route.ts` exposes these over HTTP; Server Components
+ * can call them through `lib/engine/server`.
+ */
+import { audit, buildPool, type AuditResult } from "./audit";
+import { creditCheck, type CapacityResult } from "./capacity";
+import type { EngineData } from "./node/engine-data";
+import { planDegree, type PlannerOptions } from "./planner";
+import { buildRequirements, type BuiltRequirements, type ProgramSelection } from "./requirements";
+import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
+import { nextTerm, strmOf, termAt } from "./terms";
+import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
+import type { CourseRecord, OfferingPrediction, Plan, Preferences, Strm, Student } from "./types";
+import { validatePlan, type Issue } from "./validate";
+import { validateInput, type InputIssue } from "./validate-input";
+
+// ---------------------------------------------------------------- request shapes
+
+/** What the app keeps for a student; everything else comes from the catalog. */
+export interface StudentInput {
+  entryStrm: Strm;
+  history: CourseRecord[];
+  prefs: Preferences;
+  selection: ProgramSelection;
+  /** Fall or spring terms on leave. */
+  leaves?: Strm[];
+  transferStudent?: boolean;
+}
+
+export interface StudentRequest {
+  student: StudentInput;
+  /** The current term (default: today's). */
+  now?: Strm;
+}
+
+export class RequestError extends Error {}
+
+// ---------------------------------------------------------------- shared steps
+
+const builtCache = new Map<string, BuiltRequirements>();
+
+/** Requirement sets for a selection, memoized per selection (the catalog does not change while the process runs). */
+export function requirementsFor(data: EngineData, sel: ProgramSelection): BuiltRequirements {
+  const key = `${data.fingerprint}|${JSON.stringify(sel)}`;
+  const hit = builtCache.get(key);
+  if (hit) {
+    builtCache.delete(key);
+    builtCache.set(key, hit);
+    return hit;
+  }
+  const built = buildRequirements(sel, data.library);
+  builtCache.set(key, built);
+  if (builtCache.size > 500) builtCache.delete(builtCache.keys().next().value!);
+  return built;
+}
+
+function check(req: StudentRequest | undefined): StudentInput {
+  const s = req?.student;
+  if (!s || typeof s !== "object") throw new RequestError("student is required");
+  if (typeof s.entryStrm !== "string") throw new RequestError("student.entryStrm is required");
+  if (!Array.isArray(s.history)) throw new RequestError("student.history must be a list");
+  if (!s.prefs || typeof s.prefs !== "object") throw new RequestError("student.prefs is required");
+  const sel = s.selection;
+  if (!sel || typeof sel.catalogYear !== "string" || typeof sel.college !== "string" || !Array.isArray(sel.majors) || !Array.isArray(sel.minors))
+    throw new RequestError("student.selection needs catalogYear, college, majors and minors");
+  return s;
+}
+
+function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements } {
+  const built = requirementsFor(data, s.selection);
+  const prefs: Preferences = { ...s.prefs, abroadTerms: s.prefs.abroadTerms ?? [], mustTake: s.prefs.mustTake ?? [], locked: s.prefs.locked ?? [] };
+  return { student: { entryStrm: s.entryStrm, history: s.history, prefs, programs: built.sets, accelerated: built.accelerated }, built };
+}
+
+const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
+
+/** Timing rows: the defaults plus Bulletin wording (course descriptions are read once per catalog). */
+const timingOf = (data: EngineData, student: Student) => [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, data.catalog)];
+
+const requirementsSummary = (b: BuiltRequirements) => ({ sources: b.sources, issues: b.issues, totalCredits: b.totalCredits, accelerated: b.accelerated });
+
+// ---------------------------------------------------------------- operations
+
+export interface ProgramSummary {
+  id: string;
+  name: string;
+  kind: string;
+  school: string;
+  degree: string | null;
+  catalogYears: string[];
+  hasRules: boolean;
+}
+
+/** Programs students can choose, newest Bulletin first per program. */
+export function listPrograms(data: EngineData): { programs: ProgramSummary[]; currentCatalogYear: string } {
+  const by = new Map<string, ProgramSummary>();
+  for (const p of [...data.library.programs].sort((a, b) => b.catalog_year.localeCompare(a.catalog_year))) {
+    const s = by.get(p.program_id);
+    if (s) s.catalogYears.push(p.catalog_year);
+    else by.set(p.program_id, { id: p.program_id, name: p.name, kind: p.kind, school: p.school_id, degree: p.degree ?? null, catalogYears: [p.catalog_year], hasRules: !!p.rule_tree });
+  }
+  return { programs: [...by.values()].sort((a, b) => a.name.localeCompare(b.name)), currentCatalogYear: data.currentCatalogYear };
+}
+
+export interface TranscriptRequest {
+  /** Pasted text, saved HTML, or a PDF as base64. */
+  text?: string;
+  html?: string;
+  pdfBase64?: string;
+}
+
+export interface TranscriptResponse extends Omit<TranscriptResult, "lines"> {
+  lines: MatchedCourseLine<{ code: string; title: string; credits: number }>[];
+  /** Matched lines, level credit and test credit as history records, ready for the student to review. */
+  history: CourseRecord[];
+}
+
+const SEASON_WORD: Record<string, "spring" | "summer1" | "summer2" | "fall"> = { spring: "spring", fall: "fall", "summer 1": "summer1", "summer 2": "summer2", summer: "summer1" };
+
+/** "Fall 2025" -> "2258" */
+export function strmFromLabel(label: string | null): Strm | undefined {
+  const m = /^(spring|fall|summer(?: [12])?)\s+(\d{4})$/i.exec(label?.trim() ?? "");
+  return m ? strmOf(SEASON_WORD[m[1].toLowerCase()], Number(m[2])) : undefined;
+}
+
+export async function importTranscript(data: EngineData, req: TranscriptRequest | Uint8Array): Promise<TranscriptResponse> {
+  const input =
+    req instanceof Uint8Array ? req
+    : req.pdfBase64 ? { kind: "pdf" as const, bytes: Uint8Array.from(Buffer.from(req.pdfBase64, "base64")) }
+    : req.html ? { kind: "html" as const, html: req.html }
+    : typeof req.text === "string" ? { kind: "text" as const, text: req.text }
+    : null;
+  if (!input) throw new RequestError("send text, html or pdfBase64, or upload a file");
+  const t = await readTranscript(input);
+  const lines = matchCourseLines(t.lines, (k) => {
+    const c = data.catalog.get(k.code);
+    return c ? { code: c.code, title: c.title, credits: c.credits } : null;
+  });
+  const history: CourseRecord[] = [];
+  for (const l of lines) {
+    const isTest = l.source === "AP";
+    const source: CourseRecord["source"] = isTest ? (l.test?.name === "IB" ? "IB" : "AP") : l.source === "transfer" ? "transfer" : "BU";
+    // level credit ("CAS AH 1TR") still counts toward 128 credits; transfer lines with no BU code wait for the student
+    const generic = l.flags.includes("generic-level-credit") && l.school && l.dept && l.number;
+    if (l.match.status !== "matched" && !generic && !isTest) continue;
+    const code =
+      l.match.status === "matched" ? l.match.course.code
+      : generic ? `${l.school} ${l.dept} ${l.number}`
+      : `${l.test?.name ?? "AP"} ${l.test?.subject ?? l.title}`;
+    history.push({
+      code,
+      source,
+      status: l.status === "completed" ? "completed" : l.status === "not_completed" ? "failed" : "in_progress",
+      strm: source === "BU" ? strmFromLabel(l.term) : undefined,
+      credits: l.units,
+    });
+  }
+  return { ...t, lines, history };
+}
+
+export function checkInput(data: EngineData, req: StudentRequest & { plan?: Plan }): { issues: InputIssue[] } {
+  const s = check(req);
+  const { student } = studentOf(data, s);
+  return {
+    issues: validateInput({
+      catalog: data.catalog,
+      student,
+      now: nowOf(req),
+      leaves: s.leaves,
+      offeringHistory: data.history ?? undefined,
+      abroadPrograms: data.abroadPrograms,
+      plan: req.plan,
+      transferStudent: s.transferStudent,
+    }),
+  };
+}
+
+export function runAudit(data: EngineData, req: StudentRequest & { plan?: Plan }): { requirements: ReturnType<typeof requirementsSummary>; audit: AuditResult } {
+  const s = check(req);
+  const { student, built } = studentOf(data, s);
+  const pool = buildPool(student.history, req.plan ?? null, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm });
+  const a = audit({ catalog: data.catalog, sets: student.programs, pool, accelerated: built.accelerated, options: { totalCredits: built.totalCredits } });
+  return { requirements: requirementsSummary(built), audit: a };
+}
+
+export function runCreditCheck(data: EngineData, req: StudentRequest): CapacityResult {
+  const s = check(req);
+  const { student } = studentOf(data, s);
+  return creditCheck({ catalog: data.catalog, student, startStrm: nextTerm(nowOf(req), student.prefs.summer), abroadPrograms: data.abroadPrograms });
+}
+
+export function runPlan(
+  data: EngineData,
+  req: StudentRequest & { startStrm?: Strm; options?: Omit<PlannerOptions, "timing"> },
+): { requirements: ReturnType<typeof requirementsSummary>; plan: Plan; audit: AuditResult; issues: Issue[] } {
+  const s = check(req);
+  const { student, built } = studentOf(data, s);
+  const timing = timingOf(data, student);
+  const startStrm = req.startStrm ?? nextTerm(nowOf(req), student.prefs.summer);
+  const r = planDegree({ catalog: data.catalog, student, startStrm, offering: data.offering, abroadPrograms: data.abroadPrograms, options: { ...req.options, timing } });
+  const issues = validatePlan({ catalog: data.catalog, student, plan: r.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, auditResult: r.audit, timing });
+  return { requirements: requirementsSummary(built), plan: r.plan, audit: r.audit, issues };
+}
+
+export function checkPlan(data: EngineData, req: StudentRequest & { plan: Plan }): { issues: Issue[] } {
+  const s = check(req);
+  if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
+  const { student } = studentOf(data, s);
+  return { issues: validatePlan({ catalog: data.catalog, student, plan: req.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, timing: timingOf(data, student) }) };
+}
+
+export const MAX_OFFERING_LOOKUPS = 2000;
+
+export function lookupOfferings(data: EngineData, req: { courses: string[]; terms?: Strm[] }): { predictions: OfferingPrediction[] } {
+  if (!Array.isArray(req?.courses)) throw new RequestError("courses must be a list of course codes");
+  const terms = req.terms?.length ? req.terms : (data.offeringTable?.terms.slice(0, 8) ?? []);
+  if (req.courses.length * terms.length > MAX_OFFERING_LOOKUPS) throw new RequestError(`at most ${MAX_OFFERING_LOOKUPS} course-term pairs per request`);
+  return { predictions: req.courses.flatMap((c) => terms.map((t) => data.offering(c, t))) };
+}

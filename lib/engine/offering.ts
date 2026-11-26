@@ -230,7 +230,7 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
     }
 
     const course = opts.catalog?.get(code);
-    if (course && history.currentCatalogYear && !course.catalogYears.includes(history.currentCatalogYear)) {
+    if (course && history.currentCatalogYear && course.catalogYears.length && !course.catalogYears.includes(history.currentCatalogYear)) {
       pattern = "not_in_bulletin";
       p *= params.notInBulletinFactor;
       reason = `not listed in the ${history.currentCatalogYear} Bulletin; ${reason}`;

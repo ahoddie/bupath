@@ -82,3 +82,13 @@ export function targetGraduationStrm(entry: Strm, years: number): Strm {
 export function compareStrm(a: Strm, b: Strm): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
+
+/**
+ * The term a date falls in: January–April spring, May–June Summer 1,
+ * July–August Summer 2, September–December fall.
+ */
+export function termAt(date: Date): Strm {
+  const m = date.getMonth() + 1;
+  const season: Season = m <= 4 ? "spring" : m <= 6 ? "summer1" : m <= 8 ? "summer2" : "fall";
+  return strmOf(season, date.getFullYear());
+}

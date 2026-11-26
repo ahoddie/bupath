@@ -20,9 +20,16 @@ timing.ts      pacing rules (year timing) and the term mix
 planner.ts     semester-by-semester placement
 validate.ts    schedule checks
 adapters.ts    catalog scrape rows -> engine types (pure)
-node/          Node-only loader for the scrape's JSON files (tests, backtest)
-index.ts       re-exports everything above except node/
+catalog-index.ts  indexed catalog lookups (department, school, HUB unit)
+offering-table.ts precomputed offering predictions for a planning horizon
+service.ts     one function per API operation, plain JSON in and out
+transcript/    reader for BU unofficial transcripts (PDF, HTML, text)
+node/          Node-only loading: scrape JSON or local Supabase, cached per process
+server/        server-only entry used by the route handler and Server Components
+index.ts       re-exports the pure modules (not node/, server/ or service.ts)
 ```
+
+The HTTP surface is `app/api/engine/[op]/route.ts`; see "Backend API" below.
 
 Run the tests with `npm test`. `npm run backtest` prints the offering backtest.
 
@@ -430,7 +437,79 @@ errors first, each with `code`, `severity`, `courses`, term and `reason`:
 | `LOAD_CONFLICT` | warning / info | locked or planned courses past the load, summer courses with summers off, overload on with no term past 18 |
 | `LOCKED_IN_PAST` | warning | a locked course in a past term |
 
+## Backend API
+
+One route handler, `POST /api/engine/<op>`, takes a JSON body and returns
+JSON. Server Components can skip HTTP and call the same functions from
+`lib/engine/server` (`import "server-only"`). Most operations take the
+student as the app stores it:
+
+```ts
+{
+  student: {
+    entryStrm: "2258",
+    history: CourseRecord[],          // from the transcript import, then edited
+    prefs: Preferences,               // load, summer, AP, abroad, target, must-take, locked
+    selection: { catalogYear, college, majors: [{ programId, mode? }], minors, special?, accelerated? },
+    leaves?: Strm[], transferStudent?: boolean,
+  },
+  now?: "2268",                       // the current term; default is today's
+}
+```
+
+| `op` | Body | Returns |
+|---|---|---|
+| `status` | — | data source, course and program counts, schedule terms, load timings |
+| `programs` | — | every program for the chooser: id, name, kind, school, Bulletin years |
+| `transcript` | `{ text }`, `{ html }`, `{ pdfBase64 }`, or multipart `file` | matched lines, program suggestions, issues, and `history` records ready to review |
+| `check-input` | student (+ `plan`) | `validateInput` issues |
+| `audit` | student (+ `plan`) | `requirements` (sets' sources, issues, total credits) and the `audit` |
+| `credit-check` | student | the credit check: needed vs. capacity, alternatives |
+| `plan` | student (+ `startStrm`, `options`) | `requirements`, `plan`, its `audit`, and `validatePlan` issues |
+| `check-plan` | student + `plan` | `validatePlan` issues for an edited plan |
+| `offerings` | `{ courses, terms? }` | predictions from the offering table (at most 2,000 course-term pairs) |
+
+Errors in the request come back as `400 { error }`; an unknown `op` is a 404.
+
+**Loading.** `node/engine-data.ts` reads everything once per server process
+(`instrumentation.ts` starts it at boot) and keeps it in module scope:
+
+- **Source.** Local Supabase through its REST API when
+  `BUPATH_SUPABASE_URL` and `BUPATH_SUPABASE_KEY` are set and it answers.
+  Otherwise the scrape's JSON in `BUPATH_DATA` (default
+  `~/Desktop/bupath-data/data`), read-only.
+- **Missing course list.** While the scrape has no `courses_all.json`, courses
+  are built from schedule sections (title, units, HUB units) and the
+  requirement trees, so they carry no prerequisites or descriptions yet.
+  `status` reports this as `catalogSource: "schedule"`.
+- **Indexes.** The catalog index (department, school, HUB unit), Bulletin
+  timing rows from course descriptions, and requirement sets per selection
+  are built once and reused.
+- **Offering table.** The table covers every course for 6 years of terms from
+  now, calibrated on the newest complete academic year. It is saved to
+  `.next/cache/bupath/` under a fingerprint of the data files, so a restart
+  reads it back. Courses or terms outside it fall back to the model.
+
+**Speed** (`__tests__/benchmark.test.ts`, real scrape: CAS Economics +
+Mathematics double major with a Philosophy minor, one year in; median of 5 on a
+busy laptop):
+
+| Step | Target | Measured |
+|---|---|---|
+| input checks | 50 ms | 0.1–0.3 ms |
+| requirements + audit | 100 ms | 3–5 ms |
+| credit check | 150 ms | 3–7 ms |
+| full plan with its checks | 500 ms | 77–115 ms |
+| plan check | 150 ms | 9–24 ms |
+| loading, first start | — | about 8 s (offering table built) |
+| loading, later starts | — | about 1.5 s (table read from cache) |
+
 ## Open points
+
+- The Supabase source follows the migration's tables (`courses`,
+  `course_offerings`, `requirement_sets` + `rules`, `program_policies`,
+  `programs`, `abroad_programs`); it has not been run against a live
+  database yet because local Supabase was not running.
 
 - `buildRequirements` returns 160 for a dual degree; the planner and schedule
   checks still count toward `BU_RULES.totalCredits` (128) until that total is

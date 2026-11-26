@@ -19,9 +19,10 @@
  *    course that needed it.
  * 3. Fill. Free electives top terms up to full time and the degree up to 128.
  */
+import { codesMatching } from "./catalog-index";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
-import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, matchesFilter, parseCode } from "./rules";
+import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode } from "./rules";
 import { isSummer, nextTerm, parseStrm, targetGraduationStrm, termLabel, termRange } from "./terms";
 import {
   DEFAULT_MIX,
@@ -232,17 +233,12 @@ export function planDegree(input: PlannerInput): PlannerResult {
     chosen.set(code, { code, credits: cr(code), for: [], rank: 0, why: "You chose to take this course", graduate: false });
   }
 
-  const catalogCodes = [...catalog.keys()].sort();
   const candidatesFor = (slot: OpenSlot, allOpen: OpenSlot[]): string[] => {
     const named = slot.namedOptions;
-    const fromFilters = slot.filters.length
-      ? catalogCodes.filter((code) => {
-          if (!slot.filters.some((f) => matchesFilter(code, f, catalog))) return false;
-          const lvl = catalog.get(code)!.level;
-          const gradOk = slot.filters.some((f) => (f.min_number ?? 0) >= 500);
-          return lvl < 500 || gradOk;
-        })
-      : [];
+    const gradOk = slot.filters.some((f) => (f.min_number ?? 0) >= 500);
+    const fromFilters = [...new Set(slot.filters.flatMap((f) => codesMatching(f, catalog)))]
+      .sort()
+      .filter((code) => gradOk || catalog.get(code)!.level < 500);
     const cands = [...new Set([...named, ...fromFilters])].filter(
       (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable),
     );

@@ -200,10 +200,38 @@ export function timingFromBulletin(sets: RequirementSet[], catalog: Catalog): Ti
     };
     walk(set.tree);
   }
+  for (const r of descriptionTiming(catalog)) {
+    const key = `${r.match.codes!.join(",")}|${r.minYear}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(r);
+  }
+  return rows;
+}
+
+const descriptionRows = new WeakMap<Catalog, TimingRule[]>();
+
+/** Timing rows from course descriptions; read once per catalog object. */
+function descriptionTiming(catalog: Catalog): TimingRule[] {
+  const hit = descriptionRows.get(catalog);
+  if (hit) return hit;
+  const rows: TimingRule[] = [];
   for (const c of [...catalog.values()].sort((a, b) => a.code.localeCompare(b.code))) {
     const y = yearFromText(c.description);
-    if (y) add([c.code], y, c.bulletinUrl ?? c.code, c.description!);
+    if (!y) continue;
+    rows.push({
+      id: `bulletin:${c.code}:${y}`,
+      kind: "year_window",
+      match: { codes: [c.code] },
+      minYear: y,
+      maxYear: y,
+      issueCode: "BULLETIN_TIMING",
+      severity: "warning",
+      text: `the Bulletin says year ${y}: "${c.description!.trim().slice(0, 120)}"`,
+      source: c.bulletinUrl ?? c.code,
+    });
   }
+  descriptionRows.set(catalog, rows);
   return rows;
 }
 
