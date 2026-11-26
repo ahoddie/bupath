@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, Search, X } from "lucide-react";
 import { SW } from "./ui";
 
 function useOutside(open: boolean, close: () => void) {
@@ -17,24 +17,48 @@ function useOutside(open: boolean, close: () => void) {
   return ref;
 }
 
+/** Long lists get a search box at the top; typing "fall 24" finds Fall 2024. */
+const SEARCH_AT = 9;
+const matches = (o: string, q: string) => q.trim().toLowerCase().split(/\s+/).every((w) => o.toLowerCase().includes(w));
+
 export function Listbox({ label, value, options, onChange, placeholder = "Choose" }: { label: string; value: string; options: string[]; onChange: (v: string) => void; placeholder?: string }) {
   const [open, setOpen] = useState(false);
-  const ref = useOutside(open, () => setOpen(false));
+  const [q, setQ] = useState("");
+  const close = () => { setOpen(false); setQ(""); };
+  const ref = useOutside(open, close);
+  const pop = useRef<HTMLDivElement>(null);
   const id = useId();
+  const searchable = options.length >= SEARCH_AT;
+  const shown = q ? options.filter((o) => matches(o, q)) : options;
+  const pick = (o: string) => { onChange(o); close(); };
+  useEffect(() => {
+    if (open) pop.current?.querySelector<HTMLElement>("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  }, [open]);
   return (
     <div className="field">
       <span className="fl" id={id}>{label}</span>
       <div className={`lb${open ? " open" : ""}`} ref={ref}>
-        <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-labelledby={`${id} ${id}-v`} onClick={() => setOpen(!open)}>
+        <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-labelledby={`${id} ${id}-v`} onClick={() => (open ? close() : setOpen(true))}>
           <span id={`${id}-v`} className={value ? "v" : "v mu"}>{value || placeholder}</span><ChevronDown className="chev" strokeWidth={SW} />
         </button>
         {open && (
-          <div className="pop" role="listbox" aria-labelledby={id}>
-            {options.map((o) => (
-              <button type="button" key={o} className="opt" role="option" aria-selected={o === value} onClick={() => { onChange(o); setOpen(false); }}>
-                {o}<Check className="ok" strokeWidth={SW} />
-              </button>
-            ))}
+          <div className="pop" ref={pop}>
+            {searchable && (
+              <label className="lb-q">
+                <Search strokeWidth={SW} />
+                <input autoFocus value={q} placeholder={`Search ${label.toLowerCase()}`} aria-label={`Search ${label.toLowerCase()}`} autoComplete="off"
+                  onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && shown[0]) { e.preventDefault(); pick(shown[0]); } }} />
+              </label>
+            )}
+            <div role="listbox" aria-labelledby={id}>
+              {shown.map((o) => (
+                <button type="button" key={o} className="opt" role="option" aria-selected={o === value} onClick={() => pick(o)}>
+                  {o}<Check className="ok" strokeWidth={SW} />
+                </button>
+              ))}
+              {!shown.length && <div className="opt" aria-disabled="true">Try another search</div>}
+            </div>
           </div>
         )}
       </div>

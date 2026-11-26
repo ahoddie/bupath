@@ -118,8 +118,8 @@ export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
   label: string; onPick: (c: { code: string; title: string; credits: number }) => void; autoFocus?: boolean; hub?: string; skip?: Set<string>;
 }) {
   const [q, setQ] = useState("");
-  const r = useCourseSearch(q, { hub, limit: 10 });
-  const hits = r.courses.filter((c) => !skip?.has(c.code)).slice(0, 6);
+  const r = useCourseSearch(q, { hub, limit: 100 });
+  const hits = r.courses.filter((c) => !skip?.has(c.code));
   const searching = q.trim().length > 0 || !!hub;
   return (
     <div className="pick">

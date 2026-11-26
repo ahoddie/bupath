@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Sprout, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { api, errorText, type CapacityResult, type InputIssue, type ProgramSummary, type TranscriptResponse } from "../../lib/bupath/api";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
@@ -12,6 +12,7 @@ import {
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
 import { useAsync } from "../../lib/bupath/use-async";
 import type { Strm } from "../../lib/engine/types";
+import { fieldOf } from "../../lib/engine/requirements";
 import { Brand, PlanMenu } from "./app-header";
 import { Checkbox, Combobox, Listbox } from "./fields";
 import { Privacy } from "./home-view";
@@ -106,13 +107,14 @@ function RowMenu({ code, onEdit, onDelete }: { code: string; onEdit: () => void;
 
 /** Term choices for transcript entries: Before BU, then every term from five years back through next term. */
 function pastTermOptions(now: Date): { value: string; label: string }[] {
-  const out = [{ value: BEFORE, label: BEFORE }];
+  const out: { value: string; label: string }[] = [];
   const y = now.getFullYear(), last = termAt(now);
   for (let k = y - 5; k <= y + 1; k++) for (const d of ["1", "5", "6", "8"]) {
     const s = `2${String(k % 100).padStart(2, "0")}${d}`;
     if (s <= last || (d === "1" && k === y + 1 && termAt(now).endsWith("8"))) out.push({ value: s, label: termLabel(s) });
   }
-  return out;
+  /* Newest first, so this term and last sit at the top; AP, IB and transfer credit closes the list. */
+  return [...out.reverse(), { value: BEFORE, label: BEFORE }];
 }
 
 /* Swap which course this is, or the term it was taken in, when the upload read it differently. */
@@ -198,19 +200,22 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
       {reading && <div className="file"><FileText strokeWidth={SW} /><div><div>{reading}</div><Loading inline>Reading your transcript</Loading></div></div>}
       {readError && <ErrorNote onRetry={readError.retry}>{readError.msg}</ErrorNote>}
       {reading ? null : !file && !entries.length && !manual ? (
-        <div className="choose">
-          <label className="dz">
-            <input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} />
-            <Upload strokeWidth={SW} />
-            <span>Upload your transcript</span>
-            <span className="sm mu">The unofficial PDF from the BU Student Link</span>
-          </label>
-          <button type="button" className="dz" onClick={() => setManual(true)}>
-            <PencilLine strokeWidth={SW} />
-            <span>Add courses by hand</span>
-            <span className="sm mu">Search the BU catalog, term by term</span>
-          </button>
-        </div>
+        <>
+          <div className="choose">
+            <label className="dz">
+              <input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} />
+              <Upload strokeWidth={SW} />
+              <span>Upload your transcript</span>
+              <span className="sm mu">The unofficial PDF from the BU Student Link</span>
+            </label>
+            <button type="button" className="dz" onClick={() => setManual(true)}>
+              <PencilLine strokeWidth={SW} />
+              <span>Add courses by hand</span>
+              <span className="sm mu">Search the BU catalog, term by term</span>
+            </button>
+          </div>
+          <button type="button" className="btn s q new-bu" onClick={onNext}><Sprout strokeWidth={SW} />I&apos;m new to BU and starting fresh</button>
+        </>
       ) : (
         <>
           {file ? (
@@ -298,13 +303,13 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const list = progs.data?.programs ?? [];
   const byId = (id: string) => list.find((p) => p.id === id);
 
-  const colleges = [...new Set(list.filter((p) => MAJOR_KINDS.includes(p.kind)).map((p) => p.school))].filter((c) => c !== "cgs").sort((a, b) => schoolName(a).localeCompare(schoolName(b)));
-  const CGS = schoolName("cgs");
-  const startOptions = [...colleges.map(schoolName), CGS].sort((a, b) => a.localeCompare(b));
-  const pickStart = (v: string) =>
-    v === CGS
-      ? update({ cgs: true, college: setup.cgs ? setup.college : "cas", majors: [], special: [] })
-      : update({ cgs: false, college: colleges.find((c) => schoolName(c) === v) ?? setup.college, majors: [], special: [] });
+  /* Kilachand and CGS sit beside the majors; the degree comes from the first major's school */
+  const khc = list.find((p) => p.kind === "honors" && p.school === "khc");
+  const inKhc = !!khc && setup.special.includes(khc.id);
+  const setMajors = (ids: string[]) => {
+    const college = byId(ids[0] ?? "")?.school ?? setup.college;
+    update({ majors: ids, college, special: setup.special.filter((id) => id === khc?.id || byId(id)?.school === college) });
+  };
   const years = [...new Set(list.flatMap((p) => p.catalogYears))].sort().reverse();
   /* the Bulletin BUPath has closest to the entry year, when the entry year's own is not loaded */
   useEffect(() => {
@@ -313,12 +318,17 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
     update({ catalogYear: years.find((y) => y <= want) ?? years[years.length - 1] });
   }, [years.join(","), setup.catalogYear]); // eslint-disable-line react-hooks/exhaustive-deps
   const note = (p: ProgramSummary) => [p.kind !== "major" && p.kind !== "minor" ? KIND_LABEL[p.kind] : null, p.degree, p.hasRules ? null : "Requirements coming soon"].filter(Boolean).join(" · ") || undefined;
-  const majors = list.filter((p) => MAJOR_KINDS.includes(p.kind) && p.school === setup.college).map((p) => ({ id: p.id, label: p.name, note: note(p) }));
-  const minors = list.filter((p) => p.kind === "minor").map((p) => ({ id: p.id, label: p.name, note: p.school === setup.college ? undefined : schoolShort(p.school) }));
-  const honors = list.filter((p) => p.kind === "honors" && (p.school === "khc" || p.school === setup.college));
+  const withSchool = (p: ProgramSummary) => [schoolShort(p.school), note(p)].filter(Boolean).join(" · ");
+  const majors = list.filter((p) => MAJOR_KINDS.includes(p.kind) && p.school !== "cgs")
+    .map((p) => ({ id: p.id, label: p.name, note: withSchool(p) }));
+  /* BU minors sit outside the major's field */
+  const majorFields = new Set(setup.majors.map((id) => fieldOf(byId(id)?.name ?? "")).filter(Boolean));
+  const minors = list.filter((p) => p.kind === "minor")
+    .map((p) => ({ id: p.id, label: p.name, note: withSchool(p), disabled: majorFields.has(fieldOf(p.name)) ? "Same field as your major" : undefined }));
+  const honors = list.filter((p) => p.kind === "honors" && p.school === setup.college);
 
   /* programs the transcript names, matched by name within the college */
-  const suggestions = (setup.suggested ?? []).map((n) => list.find((p) => p.kind === "major" && p.school === setup.college && shortProgramName(p.name).toLowerCase() === n.toLowerCase()))
+  const suggestions = (setup.suggested ?? []).map((n) => list.find((p) => p.kind === "major" && shortProgramName(p.name).toLowerCase() === n.toLowerCase()))
     .filter((p): p is ProgramSummary => !!p && !setup.majors.includes(p.id));
 
   const entry = setup.entryStrm;
@@ -352,21 +362,25 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
           onChange={(v) => { const s = entryOptions(now).find((x) => termLabel(x) === v)!; update({ entryStrm: s, catalogYear: years.includes(catalogYearFor(s)) ? catalogYearFor(s) : setup.catalogYear, abroad: { ...setup.abroad, strm: "" } }); }} />
         <Listbox label="Graduation" value={finishes.find((f) => f.y === setup.years)!.label} options={finishes.map((f) => f.label)} onChange={(v) => update({ years: finishes.find((f) => f.label === v)!.y })} />
         <Listbox label="Bulletin year" value={setup.catalogYear} options={years.length ? years : [setup.catalogYear]} onChange={(v) => update({ catalogYear: v })} />
-        <Listbox label="School or college" value={setup.cgs ? CGS : schoolName(setup.college)} options={startOptions} onChange={pickStart} />
-        {setup.cgs && <Listbox label="Continuing into" value={schoolName(setup.college)} options={colleges.map(schoolName)} onChange={(v) => update({ college: colleges.find((c) => schoolName(c) === v) ?? setup.college, majors: [], special: [] })} />}
       </div>
       <div className="stack form-more">
         <div>
-          <Combobox label="Majors" values={setup.majors} options={majors} onChange={(v) => update({ majors: v })} placeholder="Search majors" />
+          <Combobox label="Majors" values={setup.majors} options={majors} onChange={setMajors} placeholder="Search majors" />
           {suggestions.length > 0 && (
             <div className="sugg row">
               <span className="sm mu">From your transcript</span>
-              {suggestions.map((p) => <button type="button" key={p.id} className="btn s" onClick={() => update({ majors: [...setup.majors, p.id] })}>{p.name}</button>)}
+              {suggestions.map((p) => <button type="button" key={p.id} className="btn s" onClick={() => setMajors([...setup.majors, p.id])}>{p.name}</button>)}
             </div>
           )}
           {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Your plan starts from at least one major</p>}
         </div>
         <Combobox label="Minors" values={setup.minors} options={minors} onChange={(v) => update({ minors: v })} placeholder="Search minors" />
+        <div className="field"><span className="fl" id="sp-l">Special programs</span>
+          <div className="hon-opts" role="group" aria-labelledby="sp-l">
+            <Checkbox checked={!!setup.cgs} onChange={(v) => update({ cgs: v })}>{schoolName("cgs")}</Checkbox>
+            {khc && <Checkbox checked={inKhc} onChange={(v) => update({ special: v ? [...setup.special, khc.id] : setup.special.filter((x) => x !== khc.id) })}>{khc.name}</Checkbox>}
+          </div>
+        </div>
       </div>
       <div className="xbox">
         <button type="button" className={`xhead${extra ? " open" : ""}`} aria-expanded={extra} onClick={() => setExtra(!extra)}>Optional<ChevronDown className="chev" strokeWidth={SW} /></button>
