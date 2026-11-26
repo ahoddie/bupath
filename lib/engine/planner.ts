@@ -491,7 +491,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
     const pre = coursePath(catalog.get(code)?.prerequisites);
     const named = coursesNamed(pre);
     const hubs = hubPatterns(pre);
-    deps.set(code, codesChosen.filter((x) => x !== code && (named.has(x) || hubs.some((h) => catalog.get(x)?.hubUnits?.includes(h)))));
+    // a prerequisite met by an equivalent pick (BI 218 for BI 203) still orders the chain
+    deps.set(code, codesChosen.filter((x) => x !== code && (named.has(x) || [...named].some((n) => sameAs(n, x)) || hubs.some((h) => catalog.get(x)?.hubUnits?.includes(h)))));
   }
   const dependents = (code: string) => codesChosen.filter((x) => deps.get(x)!.includes(code));
   const height = new Map<string, number>();
@@ -510,7 +511,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
     if (out) return out;
     const tree = catalog.get(code)?.corequisites;
     const named = tree ? coursesNamed(tree) : new Set<string>();
-    out = tree ? codesChosen.filter((x) => named.has(x) || (/^CGS .*\dE$/.test(x) && named.has(x.slice(0, -1)))) : [];
+    // the corequisite itself, its equivalent (CH 218 for CH 203), or its CGS London section
+    out = tree ? codesChosen.filter((x) => x !== code && (named.has(x) || (/^CGS .*\dE$/.test(x) && named.has(x.slice(0, -1))) || [...named].some((n) => sameAs(n, x)))) : [];
     coreqMemo.set(code, out);
     return out;
   };
