@@ -664,6 +664,21 @@ export function planDegree(input: PlannerInput): PlannerResult {
     return true;
   };
 
+  /** The timing rules that hold a course back (minimum years, the final year, the CGS wait, a language sequence): moving earlier only risks these. */
+  const earlyEnough = (code: string, t: TermSlot): boolean => {
+    if (cgsWaits(code, t)) return false;
+    const y = yearOf(t.strm);
+    for (const r of rulesOf(code)) {
+      if (r.kind === "year_window" && r.minYear != null && y < r.minYear) return false;
+      if (r.kind === "final_year" && y < lastYear) return false;
+      if (r.kind === "consecutive_sequence") {
+        const prev = seqPrev(code, r);
+        if (prev?.strm && nextRegularTerm(prev.strm) >= input.startStrm && t.strm !== nextRegularTerm(prev.strm)) return false;
+      }
+    }
+    return true;
+  };
+
   // ---- chain slack: a course with h dependents in a chain needs h regular terms after it
   const regularStrms = terms.filter((t) => t.kind !== "summer" && t.strm <= target).map((t) => t.strm);
   const slackOk = (code: string, t: TermSlot) => {
@@ -1121,7 +1136,28 @@ export function planDegree(input: PlannerInput): PlannerResult {
         removeFrom(lo);
         const okLo = hasRoom(ht, [lo]) && fits(lo, ht, TIERS[1], [lo], false);
         if (okLo) putIn(ht, lo, "", offering(lo, ht.strm).probability);
-        const okHi = okLo && hasRoom(lt, [hi]) && fits(hi, lt, TIERS[1], [hi], false) && !dependents(hi).some((d) => placedAt.has(d) && placedAt.get(d)! <= lt.strm);
+        const hiRules = () => fits(hi, lt, TIERS[1], [hi], false) && !dependents(hi).some((d) => placedAt.has(d) && placedAt.get(d)! <= lt.strm);
+        let okHi = okLo && hasRoom(lt, [hi]) && hiRules();
+        // a full course for a short one (NS 203 for NS 103): a course with nothing after it
+        // makes room by moving from the later term to the earlier one
+        if (okLo && !okHi && hiRules()) {
+          const movable = lt.items
+            .filter((i) => i.code && !i.locked && chosen.has(i.code) && !chosen.get(i.code)!.graduate && !(height.get(i.code) ?? 0) &&
+              !coreqOf(i.code).length && !coreqHolders(i.code).length && !coreCodes.has(i.code))
+            .sort((a, b) => (chosen.get(b.code!)!.rank - chosen.get(a.code!)!.rank));
+          for (const y of movable) {
+            const yc = y.code!;
+            removeFrom(yc);
+            if (hasRoom(lt, [hi]) && hasRoom(ht, [yc]) && fits(yc, ht, TIERS[1], [yc], false) && orderOk(yc, ht.strm)) {
+              putIn(ht, yc, "", offering(yc, ht.strm).probability);
+              ht.items[ht.items.length - 1].reason = describe(yc, ht, offering(yc, ht.strm));
+              okHi = true;
+              break;
+            }
+            lt.items.push(y);
+            placedAt.set(yc, ls);
+          }
+        }
         if (okLo && okHi) {
           putIn(lt, hi, "", offering(hi, lt.strm).probability);
           ht.items[ht.items.length - 1].reason = describe(lo, ht, offering(lo, ht.strm));
@@ -1265,6 +1301,31 @@ export function planDegree(input: PlannerInput): PlannerResult {
     flags.push({ code: "PAST_TARGET", courses: [], strm: t.strm, reason: `Credits reach ${BU_RULES.totalCredits} only after ${termLabel(target)}` });
     while (ugCredits() < BU_RULES.totalCredits && countIn(t) < stdCourses(t))
       addPlaceholder(t, "Free elective", cpc, `Counts toward the ${BU_RULES.totalCredits} credits you need.`);
+  }
+
+  // an intro course left in the final years trades places with an earlier free elective,
+  // which runs in any term
+  {
+    const lvl = (c: string) => parseCode(c)?.numeric ?? 0;
+    const late = [...placedAt]
+      .filter(([c, strm]) => lvl(c) >= 100 && lvl(c) < 200 && yearOf(strm) >= 3 && chosen.has(c) && !chosen.get(c)!.graduate && !lockedCodes.has(c) && !coreCodes.has(c) &&
+        !(height.get(c) ?? 0) && !coreqOf(c).length && !coreqHolders(c).length)
+      .sort((a, b) => b[1].localeCompare(a[1]));
+    for (const [c, strm] of late) {
+      const from = termOf(strm)!;
+      const item = from.items.find((i) => i.code === c)!;
+      const target = regularUg()
+        .filter((t) => t.strm < strm && yearOf(t.strm) < yearOf(strm))
+        .find((t) => t.items.some((i) => !i.code && i.placeholder === "Free elective" && i.credits === item.credits) && fits(c, t, { ...TIERS[1], timing: false }, [c], false) && earlyEnough(c, t) && orderOk(c, t.strm));
+      if (!target) continue;
+      const slot = target.items.findIndex((i) => !i.code && i.placeholder === "Free elective" && i.credits === item.credits);
+      const [ph] = target.items.splice(slot, 1);
+      removeFrom(c);
+      putIn(target, c, "", offering(c, target.strm).probability);
+      target.items[target.items.length - 1].for = item.for;
+      target.items[target.items.length - 1].reason = describe(c, target, offering(c, target.strm));
+      from.items.push(ph);
+    }
   }
 
   // graduation term: last bachelor's term with anything in it
