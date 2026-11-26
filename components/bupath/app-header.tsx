@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Download, FileText, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { usePlanChecker } from "../../lib/bupath/checker";
 import { startOver, useApp, useHydrated } from "../../lib/bupath/store";
 import { AvenueMark } from "./logo";
 import { SW } from "./ui";
@@ -86,6 +87,7 @@ export function AppHeader() {
 /** Pages inside the app need a plan, so they wait for the browser to load it. */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { plan } = useApp();
+  usePlanChecker();
   const hydrated = useHydrated();
   const router = useRouter();
   const ok = hydrated && !!plan;

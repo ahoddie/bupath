@@ -1,0 +1,65 @@
+/* Calls to BUPath's server: the engine (/api/engine/<op>) and catalog lookups.
+   Only computation goes through here; the student's data stays in this browser. */
+import type { AbroadProgramSummary } from "../../app/api/abroad/route";
+import type { CourseInfo, CourseSearchResponse } from "../../app/api/courses/route";
+import type { AuditResult } from "../engine/audit";
+import type { CapacityResult } from "../engine/capacity";
+import type { BuildIssue, SetSource } from "../engine/requirements";
+import type { ProgramSummary, StudentInput, TranscriptResponse } from "../engine/service";
+import type { Plan, Strm } from "../engine/types";
+import type { Issue } from "../engine/validate";
+import type { InputIssue } from "../engine/validate-input";
+
+export type { AbroadProgramSummary, AuditResult, CapacityResult, CourseInfo, InputIssue, Issue, Plan, ProgramSummary, SetSource, StudentInput, TranscriptResponse };
+
+export type RequirementsSummary = { sources: SetSource[]; issues: BuildIssue[]; totalCredits: number };
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: body instanceof FormData ? undefined : { "content-type": "application/json" },
+      body: body instanceof FormData ? body : JSON.stringify(body ?? {}),
+      signal,
+    });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError("BUPath's server is out of reach right now", 0);
+  }
+  const text = await res.text();
+  let json: unknown = null;
+  try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  if (!res.ok) {
+    const msg = (json as { error?: string } | null)?.error;
+    throw new ApiError(msg ? `BUPath's server answered: ${msg}` : `BUPath's server had a problem (${res.status})`, res.status);
+  }
+  return json as T;
+}
+
+type Student = { student: StudentInput; now?: Strm };
+
+export const api = {
+  programs: (signal?: AbortSignal) => post<{ programs: ProgramSummary[]; currentCatalogYear: string }>("/api/engine/programs", {}, signal),
+  transcriptFile: (file: File, signal?: AbortSignal) => {
+    const form = new FormData();
+    form.append("file", file);
+    return post<TranscriptResponse>("/api/engine/transcript", form, signal);
+  },
+  transcriptText: (text: string, signal?: AbortSignal) => post<TranscriptResponse>("/api/engine/transcript", { text }, signal),
+  checkInput: (b: Student & { plan?: Plan }, signal?: AbortSignal) => post<{ issues: InputIssue[] }>("/api/engine/check-input", b, signal),
+  creditCheck: (b: Student, signal?: AbortSignal) => post<CapacityResult>("/api/engine/credit-check", b, signal),
+  audit: (b: Student & { plan?: Plan }, signal?: AbortSignal) => post<{ requirements: RequirementsSummary; audit: AuditResult }>("/api/engine/audit", b, signal),
+  plan: (b: Student, signal?: AbortSignal) => post<{ requirements: RequirementsSummary; plan: Plan; audit: AuditResult; issues: Issue[] }>("/api/engine/plan", b, signal),
+  checkPlan: (b: Student & { plan: Plan }, signal?: AbortSignal) => post<{ issues: Issue[] }>("/api/engine/check-plan", b, signal),
+  offerings: (b: { courses: string[]; terms: Strm[] }, signal?: AbortSignal) => post<{ predictions: { course: string; strm: Strm; probability: number; reason: string }[] }>("/api/engine/offerings", b, signal),
+  courses: (codes: string[], signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", { codes }, signal),
+  search: (q: { q: string; hub?: string; dept?: string; limit?: number; offset?: number }, signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", q, signal),
+  abroad: (signal?: AbortSignal) => post<{ programs: AbroadProgramSummary[] }>("/api/abroad", {}, signal),
+};
+
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");

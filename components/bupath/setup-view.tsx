@@ -2,25 +2,34 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Search, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Check, ChevronDown, EllipsisVertical, FileText, FlaskConical, Pencil, PencilLine, Plane, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { api, errorText, type CapacityResult, type InputIssue, type ProgramSummary, type TranscriptResponse } from "../../lib/bupath/api";
+import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
-  CATALOG, CATALOG_YEARS, CITIES, COLLEGES, PRE, PROGRAMS, catalogFor, honorsFor, defaultFinish, finishOptions, searchCatalog, startOptions, termForDate, termIndex, termsFor,
-} from "../../lib/bupath/catalog";
-import { blankSetup, buildPlan, withTranscript, type Entry, type Setup } from "../../lib/bupath/generate";
-import { RAIL, isOpen, type PlanState } from "../../lib/bupath/plan";
-import { SAMPLE_TRANSCRIPT } from "../../lib/bupath/sample";
+  blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
+  newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
+} from "../../lib/bupath/model";
+import { SAMPLE_TRANSCRIPT_NAME, SAMPLE_TRANSCRIPT_TEXT } from "../../lib/bupath/sample";
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
+import { useAsync } from "../../lib/bupath/use-async";
+import type { Strm } from "../../lib/engine/types";
 import { Brand, PlanMenu } from "./app-header";
 import { Checkbox, Combobox, Listbox } from "./fields";
 import { Privacy } from "./home-view";
-import { KindTag, Mark, SW } from "./ui";
+import { CoursePicker, ErrorNote, IssueList, IssueMark, KindTag, Loading, Mark, SW } from "./ui";
 
 const STEPS = ["Transcript", "Programs", "Review"];
+const BEFORE = "Before BU";
 
 export function SetupView() {
   const hydrated = useHydrated();
   if (!hydrated) return <header className="top"><Brand /></header>;
   return <SetupSteps />;
+}
+
+/** Programs for the chooser, loaded once per visit. */
+function usePrograms() {
+  return useAsync("programs", (signal) => api.programs(signal));
 }
 
 function SetupSteps() {
@@ -33,9 +42,9 @@ function SetupSteps() {
   useEffect(() => { router.prefetch("/plan"); }, [router]);
 
   const setup: Setup = saved ?? blankSetup(now);
-  const update = (patch: Partial<Setup>) => setSetup({ ...setup, ...patch });
+  const update = (patch: Partial<Setup>) => setSetup((cur) => ({ ...(cur ?? setup), ...patch }));
   const go = (i: number) => { setStep(i); setFurthest((f) => Math.max(f, i)); window.scrollTo({ top: 0 }); };
-  const ready = setup.majors.length > 0 && termsFor(setup.start, setup.finish).filter((t) => !t.pre && !t.summer).length >= MIN_SEMESTERS;
+  const ready = setup.majors.length > 0;
   const canGo = (i: number) => i !== step && i <= furthest && (i < 2 || ready);
 
   return (
@@ -51,12 +60,9 @@ function SetupSteps() {
             </li>
           ))}
         </ol>
-        {step === 0 && <Transcript setup={setup} now={now} onBack={() => router.push(plan ? "/plan" : "/")} onNext={() => { update({ transcriptSeen: true }); go(1); }} />}
+        {step === 0 && <Transcript setup={setup} now={now} update={update} onBack={() => router.push(plan ? "/plan" : "/")} onNext={() => { update({ transcriptSeen: true }); go(1); }} />}
         {step === 1 && <Programs setup={setup} update={update} now={now} onBack={() => go(0)} onNext={() => go(2)} />}
-        {step === 2 && (
-          <Review setup={setup} now={now} hadPlan={hadPlan} onEdit={go} onBack={() => go(1)}
-            onBuild={(p) => { commitPlan(p); router.push("/plan"); }} />
-        )}
+        {step === 2 && <Review setup={setup} hadPlan={hadPlan} onEdit={go} onBack={() => go(1)} onBuilt={() => router.push("/plan")} />}
       </main>
     </>
   );
@@ -97,63 +103,248 @@ function RowMenu({ code, onEdit, onDelete }: { code: string; onEdit: () => void;
   );
 }
 
-const CREDIT_OPTIONS = ["1", "2", "3", "4", "5", "6"];
+/** Term choices for transcript entries: Before BU, then every term from five years back through next term. */
+function pastTermOptions(now: Date): { value: string; label: string }[] {
+  const out = [{ value: BEFORE, label: BEFORE }];
+  const y = now.getFullYear(), last = termAt(now);
+  for (let k = y - 5; k <= y + 1; k++) for (const d of ["1", "5", "6", "8"]) {
+    const s = `2${String(k % 100).padStart(2, "0")}${d}`;
+    if (s <= last || (d === "1" && k === y + 1 && termAt(now).endsWith("8"))) out.push({ value: s, label: termLabel(s) });
+  }
+  return out;
+}
 
-/* Change the term and credits of one course in place. */
-function EditRow({ entry, terms, onSave, onCancel }: { entry: Entry; terms: string[]; onSave: (e: Entry) => void; onCancel: () => void }) {
-  const [term, setTerm] = useState(entry.term);
-  const [cr, setCr] = useState(String(entry.credits));
+/* Swap which course this is, or the term it was taken in, when the upload read it differently. */
+function EditRow({ entry, terms, taken, onSave, onCancel }: { entry: HistoryEntry; terms: { value: string; label: string }[]; taken: Set<string>; onSave: (e: HistoryEntry) => void; onCancel: () => void }) {
+  const [term, setTerm] = useState(entry.strm ?? BEFORE);
+  const [pick, setPick] = useState<{ code: string; title: string; credits: number } | null>(entry.code ? { code: entry.code, title: entry.title, credits: entry.credits } : null);
+  const label = (v: string) => terms.find((t) => t.value === v)?.label ?? v;
+  const skip = new Set([...taken].filter((k) => k !== entry.code));
   return (
     <div className="tx-e">
-      <div className="tx-e-h"><span className="code">{entry.code}</span><span className="ttl">{entry.title}</span></div>
+      <div className="tx-e-h">
+        <span className="code">{pick?.code ?? "BU course to choose"}</span><span className="ttl">{pick?.title ?? entry.printed ?? entry.title}</span>
+        {pick && <span className="cr">{pick.credits} credits</span>}
+      </div>
       <div className="tx-e-f">
-        <Listbox label="Term" value={term} options={terms} onChange={setTerm} />
-        <Listbox label="Credits" value={cr} options={CREDIT_OPTIONS} onChange={setCr} />
+        <div className="field">
+          <span className="fl">Course</span>
+          <CoursePicker label={`BU course for ${entry.printed ?? entry.title}`} skip={skip} autoFocus onPick={(c) => setPick(c)} />
+        </div>
+        <Listbox label="Term" value={label(term)} options={terms.map((t) => t.label)} onChange={(v) => setTerm(terms.find((t) => t.label === v)?.value ?? BEFORE)} />
         <span className="row tx-e-b">
           <button type="button" className="btn s q" onClick={onCancel}>Cancel</button>
-          <button type="button" className="btn s pri" onClick={() => onSave({ ...entry, term, credits: Number(cr) })}>Save</button>
+          <button type="button" className="btn s pri" disabled={!pick} onClick={() => pick && onSave({
+            ...entry, code: pick.code, title: pick.title, credits: pick.credits, printed: undefined,
+            strm: term === BEFORE ? undefined : term as Strm,
+            source: term === BEFORE ? (entry.source === "BU" ? "transfer" : entry.source) : "BU",
+          })}>Save</button>
         </span>
       </div>
     </div>
   );
 }
 
+/* ---------- 1. Transcript ---------- */
+function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now: Date; update: (p: Partial<Setup>) => void; onBack: () => void; onNext: () => void }) {
+  const cur = termAt(now);
+  const terms = useMemo(() => pastTermOptions(now), [now]);
+  const [addTerm, setAddTerm] = useState<string>(cur);
+  const [manual, setManual] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [reading, setReading] = useState<string | null>(null);
+  const [readError, setReadError] = useState<{ msg: string; retry: () => void } | null>(null);
+  const [notes, setNotes] = useState<TranscriptResponse["issues"]>([]);
+  const entries = setup.history, file = setup.transcriptFile;
+  const have = new Set(entries.map((e) => e.code).filter(Boolean));
+  const groups = [...new Set(entries.map((e) => e.strm ?? BEFORE))].sort((a, b) => (a === BEFORE ? -1 : b === BEFORE ? 1 : a.localeCompare(b)));
+  const counted = entries.filter((e) => e.code && e.status !== "failed" && e.status !== "withdrawn");
+  const total = counted.reduce((a, e) => a + e.credits, 0);
+  const pending = entries.filter((e) => !e.code).length;
+  const save = (history: HistoryEntry[], patch: Partial<Setup> = {}) => {
+    const entry = entryFromHistory(history, setup.entryStrm);
+    update({ history, ...patch, ...(entry !== setup.entryStrm ? { entryStrm: entry, catalogYear: catalogYearFor(entry) } : {}) });
+  };
+
+  async function read(name: string, run: () => Promise<TranscriptResponse>) {
+    setReading(name); setReadError(null); setNotes([]);
+    try {
+      const r = await run();
+      const history = historyFromTranscript(r);
+      if (!history.length) { setReadError({ msg: `BUPath read ${name} and found zero course lines. The unofficial transcript from the BU Student Link reads best.`, retry: () => read(name, run) }); return; }
+      setNotes(r.issues);
+      const entry = entryFromHistory(history, setup.entryStrm);
+      update({ history, transcriptFile: name, suggested: r.programs.map((p) => p.name), entryStrm: entry, catalogYear: catalogYearFor(entry) });
+    } catch (e) {
+      setReadError({ msg: errorText(e), retry: () => read(name, run) });
+    } finally {
+      setReading(null);
+    }
+  }
+  function onFile(input: HTMLInputElement) {
+    const f = input.files?.[0];
+    input.value = "";
+    if (f) read(f.name, () => api.transcriptFile(f));
+  }
+  const sample = () => read(SAMPLE_TRANSCRIPT_NAME, () => api.transcriptText(SAMPLE_TRANSCRIPT_TEXT));
+  const accept = ".pdf,application/pdf,.html,.htm,.txt,text/plain";
+
+  return (
+    <section className="setup-s" aria-labelledby="s2">
+      <h1 className="h1" id="s2">Your BU courses so far</h1>
+      <p className="mu lede">Courses you have taken, plus AP, transfer and test credit, start your plan off as done.</p>
+      {reading && <div className="file"><FileText strokeWidth={SW} /><div><div>{reading}</div><Loading inline>Reading your transcript</Loading></div></div>}
+      {readError && <ErrorNote onRetry={readError.retry}>{readError.msg}</ErrorNote>}
+      {reading ? null : !file && !entries.length && !manual ? (
+        <>
+          <div className="choose">
+            <label className="dz">
+              <input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} />
+              <Upload strokeWidth={SW} />
+              <span>Upload your transcript</span>
+              <span className="sm mu">The unofficial PDF from the BU Student Link</span>
+            </label>
+            <button type="button" className="dz" onClick={() => setManual(true)}>
+              <PencilLine strokeWidth={SW} />
+              <span>Add courses by hand</span>
+              <span className="sm mu">Search the BU catalog, term by term</span>
+            </button>
+          </div>
+          <button type="button" className="btn s q demo" onClick={sample}><FlaskConical strokeWidth={SW} />Try a sample BU transcript</button>
+        </>
+      ) : (
+        <>
+          {file ? (
+            <div className="file">
+              <FileText strokeWidth={SW} />
+              <div><div>{file}</div><div className="sm mu" aria-live="polite">{counted.length} courses found{pending ? ` · ${pending} transfer ${pending === 1 ? "course" : "courses"} to match` : ""}</div></div>
+              <label className="btn s">Replace<input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} /></label>
+            </div>
+          ) : (
+            <label className="btn s file-up"><Upload strokeWidth={SW} />Upload your transcript<input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} /></label>
+          )}
+          {notes.length > 0 && (
+            <details className="notes">
+              <summary><IssueMark severity="info" small />{notes.length} transcript {notes.length === 1 ? "line" : "lines"} BUPath set aside</summary>
+              <IssueList issues={notes.map((n) => ({ severity: n.kind === "uncertain" ? "warning" as const : "info" as const, code: n.kind, reason: `${n.text}: ${n.reason}` }))} max={6} />
+            </details>
+          )}
+          <div className="add-row">
+            <span className="h3">Add a course</span>
+            <div className="add-grid">
+              <Listbox label="Term" value={terms.find((t) => t.value === addTerm)?.label ?? addTerm} options={terms.map((t) => t.label)} onChange={(v) => setAddTerm(terms.find((t) => t.label === v)?.value ?? cur)} />
+              <div className="field">
+                <span className="fl">Course</span>
+                <CoursePicker label="Add a course" skip={have} autoFocus={manual && !entries.length} onPick={(c) => save([...entries, {
+                  id: newId(), code: c.code, title: c.title, credits: c.credits, strm: addTerm === BEFORE ? undefined : addTerm,
+                  source: addTerm === BEFORE ? "AP" : "BU", status: addTerm === BEFORE || addTerm < cur ? "completed" : "in_progress",
+                }])} />
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {entries.length > 0 && (
+        <div className="tx">
+          <div className="tx-h"><span className="h3">Your courses</span><span className="sm mu">{counted.length} courses · {total} credits</span></div>
+          {groups.map((g) => {
+            const list = entries.filter((e) => (e.strm ?? BEFORE) === g);
+            return (
+              <section className="term" key={g}>
+                <div className="th"><h3>{g === BEFORE ? BEFORE : termLabel(g)}</h3><span className="tc">{list.filter((e) => e.code && (e.status === "completed" || e.status === "in_progress")).reduce((a, e) => a + e.credits, 0)} credits</span></div>
+                {list.map((e) => (
+                  editing === e.id || (!e.code && editing === null) ? (
+                    <EditRow key={e.id} entry={e} terms={terms} taken={have} onCancel={() => setEditing(e.code ? null : "")}
+                      onSave={(n) => { save(entries.map((x) => (x.id === e.id ? n : x))); setEditing(null); }} />
+                  ) : !e.code ? (
+                    <div className="crow tx-r" key={e.id}>
+                      <Mark s="left" label="BU course to choose" />
+                      <span className="code">Transfer</span><span className="ttl">{e.printed ?? e.title}</span>
+                      <span className="sm mu">BU course to choose</span><span className="cr">{e.credits}</span>
+                      <RowMenu code={e.title} onEdit={() => setEditing(e.id)} onDelete={() => save(entries.filter((x) => x.id !== e.id))} />
+                    </div>
+                  ) : (
+                    <div className="crow tx-r" key={e.id}>
+                      <Mark s={historyStatus(e)} />
+                      <span className="code">{e.code}</span><span className="ttl">{e.title}</span>
+                      <span className="sm mu">{historyStatusText(e, cur)}</span>
+                      <span className="cr">{e.credits}</span>
+                      <RowMenu code={e.code} onEdit={() => setEditing(e.id)} onDelete={() => save(entries.filter((x) => x.id !== e.id))} />
+                    </div>
+                  )
+                ))}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      <Privacy />
+      <Footer onBack={onBack} note={file && entries.length ? "Each course from your upload is ready to look over before you continue." : undefined}
+        next={<button className="btn pri" type="button" onClick={onNext}>Next</button>} />
+    </section>
+  );
+}
+
 /* ---------- 2. Programs ---------- */
-const MIN_SEMESTERS = 5;
+const YEARS: Years[] = [4, 3.5, 3];
+const LOADS: { v: Setup["load"]; label: string }[] = [{ v: 3, label: "3 courses" }, { v: 4, label: "4 courses" }, { v: "overload", label: "5 courses" }];
+const MAJOR_KINDS = ["major", "specialization", "concentration"];
+
 function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update: (p: Partial<Setup>) => void; now: Date; onBack: () => void; onNext: () => void }) {
+  const progs = usePrograms();
+  const abroad = useAsync(setup.abroad.on ? "abroad" : null, (signal) => api.abroad(signal));
   const [tried, setTried] = useState(false);
-  const [extra, setExtra] = useState(setup.abroad.on || setup.summer.on || !!setup.honors?.length);
-  const honors = setup.honors ?? [];
-  const honorOptions = honorsFor(setup.majors);
-  const terms = termsFor(setup.start, setup.finish);
-  const inCollege = PROGRAMS.filter((p) => p.college === setup.college);
-  const majorNames = setup.majors.map((id) => PROGRAMS.find((p) => p.id === id)?.name);
-  const minorNames = setup.minors.map((id) => PROGRAMS.find((p) => p.id === id)?.name);
-  const majors = inCollege.filter((p) => p.kind === "Major").map((p) => ({ id: p.id, label: p.name, note: p.degree, disabled: minorNames.includes(p.name) ? "Picked as a minor" : undefined }));
-  const minors = inCollege.filter((p) => p.kind === "Minor").map((p) => ({ id: p.id, label: p.name, disabled: majorNames.includes(p.name) ? "Picked as a major" : undefined }));
-  const abroadTerms = terms.filter((t) => !t.pre && !t.summer && t.year >= 2).map((t) => t.name);
-  const summerTerms = terms.filter((t) => t.summer).map((t) => t.name);
-  const finishes = finishOptions(setup.start);
-  const semesters = terms.filter((t) => !t.pre && !t.summer).length;
-  const tooShort = semesters < MIN_SEMESTERS;
+  const [extra, setExtra] = useState(setup.abroad.on || setup.summer || setup.special.length > 0 || setup.load !== 4 || !setup.useAP);
+  const list = progs.data?.programs ?? [];
+  const byId = (id: string) => list.find((p) => p.id === id);
+
+  const colleges = [...new Set(list.filter((p) => MAJOR_KINDS.includes(p.kind)).map((p) => p.school))].sort((a, b) => schoolName(a).localeCompare(schoolName(b)));
+  const years = [...new Set(list.flatMap((p) => p.catalogYears))].sort().reverse();
+  const note = (p: ProgramSummary) => [p.kind !== "major" && p.kind !== "minor" ? KIND_LABEL[p.kind] : null, p.degree, p.hasRules ? null : "Requirements coming soon"].filter(Boolean).join(" · ") || undefined;
+  const majors = list.filter((p) => MAJOR_KINDS.includes(p.kind) && p.school === setup.college).map((p) => ({ id: p.id, label: p.name, note: note(p) }));
+  const minors = list.filter((p) => p.kind === "minor").map((p) => ({ id: p.id, label: p.name, note: p.school === setup.college ? undefined : schoolShort(p.school) }));
+  const honors = list.filter((p) => p.kind === "honors" && (p.school === "khc" || p.school === setup.college));
+
+  /* programs the transcript names, matched by name within the college */
+  const suggestions = (setup.suggested ?? []).map((n) => list.find((p) => p.kind === "major" && p.school === setup.college && shortProgramName(p.name).toLowerCase() === n.toLowerCase()))
+    .filter((p): p is ProgramSummary => !!p && !setup.majors.includes(p.id));
+
+  const entry = setup.entryStrm;
+  const finishes = YEARS.map((y) => ({ y, label: `${finishLabel(finishStrm({ entryStrm: entry, years: y }))} · ${y} years` }));
+  const abroadTerms = useMemo(() => {
+    const out: Strm[] = [];
+    const cur = termAt(now), last = finishStrm(setup);
+    for (let s = entry; s <= last; s = nextTerm(s, false)) if (s > cur && yearOfStudy(entry, s) >= 2) out.push(s);
+    return out;
+  }, [entry, now, setup]);
+  const season = setup.abroad.strm ? parseStrm(setup.abroad.strm).season : null;
+  const abroadOptions = (abroad.data?.programs ?? []).filter((p) => !season || p.terms.includes(season)).map((p) => ({ id: p.id, label: p.name, note: p.creditsMax ? `${p.creditsMax} credits` : undefined }));
+
+  if (progs.loading && !progs.data) return <section className="setup-s"><h1 className="h1">What are you studying?</h1><Loading>Loading BU programs</Loading></section>;
+  if (progs.error && !progs.data) return <section className="setup-s"><h1 className="h1">What are you studying?</h1><ErrorNote onRetry={progs.retry}>{progs.error}</ErrorNote><Footer onBack={onBack} next={null} /></section>;
 
   return (
     <section className="setup-s" aria-labelledby="s1">
       <h1 className="h1" id="s1">What are you studying?</h1>
       <p className="mu lede">You can change this at any time.</p>
       <div className="form-grid">
-        <Listbox label="First semester" value={setup.start} options={startOptions(now)} onChange={(v) => update({ start: v, finish: defaultFinish(v), catalog: catalogFor(v), abroad: { ...setup.abroad, term: "" }, summer: { ...setup.summer, terms: [] } })} />
-        <div>
-          <Listbox label="Last semester" value={setup.finish} options={finishes} onChange={(v) => update({ finish: v })} />
-          {tooShort && <p className="emsg" role="alert"><TriangleAlert strokeWidth={SW} />Your plan needs at least {MIN_SEMESTERS} semesters</p>}
-        </div>
-        <Listbox label="Catalog year" value={setup.catalog} options={CATALOG_YEARS} onChange={(v) => update({ catalog: v })} />
-        <Listbox label="College" value={setup.college} options={COLLEGES} onChange={(v) => update({ college: v, majors: [], minors: [] })} />
+        <Listbox label="First semester" value={termLabel(entry)} options={entryOptions(now).map(termLabel)}
+          onChange={(v) => { const s = entryOptions(now).find((x) => termLabel(x) === v)!; update({ entryStrm: s, catalogYear: years.includes(catalogYearFor(s)) ? catalogYearFor(s) : setup.catalogYear, abroad: { ...setup.abroad, strm: "" } }); }} />
+        <Listbox label="Graduation" value={finishes.find((f) => f.y === setup.years)!.label} options={finishes.map((f) => f.label)} onChange={(v) => update({ years: finishes.find((f) => f.label === v)!.y })} />
+        <Listbox label="Bulletin year" value={setup.catalogYear} options={years.length ? years : [setup.catalogYear]} onChange={(v) => update({ catalogYear: v })} />
+        <Listbox label="School or college" value={schoolName(setup.college)} options={colleges.map(schoolName)} onChange={(v) => update({ college: colleges.find((c) => schoolName(c) === v) ?? setup.college, majors: [], special: [] })} />
       </div>
       <div className="stack form-more">
         <div>
           <Combobox label="Majors" values={setup.majors} options={majors} onChange={(v) => update({ majors: v })} placeholder="Search majors" />
-          {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Choose at least one major</p>}
+          {suggestions.length > 0 && (
+            <div className="sugg row">
+              <span className="sm mu">From your transcript</span>
+              {suggestions.map((p) => <button type="button" key={p.id} className="btn s" onClick={() => update({ majors: [...setup.majors, p.id] })}>{p.name}</button>)}
+            </div>
+          )}
+          {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Your plan starts from at least one major</p>}
         </div>
         <Combobox label="Minors" values={setup.minors} options={minors} onChange={(v) => update({ minors: v })} placeholder="Search minors" />
       </div>
@@ -163,203 +354,183 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
           <div>
             <div className="xin">
               <div className="xtra">
+                <div className="field"><span className="fl" id="ld-l">Courses a semester</span>
+                  <div className="seg" role="group" aria-labelledby="ld-l">
+                    {LOADS.map((l) => <button type="button" key={String(l.v)} aria-pressed={setup.load === l.v} onClick={() => update({ load: l.v })}>{l.label}</button>)}
+                  </div>
+                </div>
+              </div>
+              <div className="xtra">
+                <Checkbox checked={setup.summer} onChange={(v) => update({ summer: v })}>I&apos;d like to take summer classes</Checkbox>
+              </div>
+              <div className="xtra">
+                <Checkbox checked={setup.useAP} onChange={(v) => update({ useAP: v })}>Count my AP and IB credit</Checkbox>
+              </div>
+              <div className="xtra">
                 <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>I plan to study abroad</Checkbox>
                 <div className={`exp${setup.abroad.on ? " open" : ""}`} inert={!setup.abroad.on}>
                   <div>
                     <div className="xtra-b">
-                      <div className="field"><span className="fl" id="ab-t">Which term?</span>
+                      <div className="field"><span className="fl" id="ab-t">Which semester?</span>
                         <div className="seg wrap" role="group" aria-labelledby="ab-t">
-                          {abroadTerms.map((t) => <button type="button" key={t} aria-pressed={setup.abroad.term === t} onClick={() => update({ abroad: { ...setup.abroad, term: t } })}>{t}</button>)}
+                          {abroadTerms.map((t) => <button type="button" key={t} aria-pressed={setup.abroad.strm === t} onClick={() => update({ abroad: { ...setup.abroad, strm: t, programId: "" } })}>{termLabel(t)}</button>)}
                         </div>
                       </div>
-                      <div className="field"><span className="fl" id="ab-c">Where?</span>
-                        <div className="seg wrap" role="group" aria-labelledby="ab-c">
-                          {CITIES.map((c) => <button type="button" key={c} aria-pressed={setup.abroad.city === c} onClick={() => update({ abroad: { ...setup.abroad, city: c } })}>{c}</button>)}
-                        </div>
-                      </div>
+                      {abroad.loading && <Loading inline>Loading BU Study Abroad programs</Loading>}
+                      {abroad.error && <ErrorNote onRetry={abroad.retry}>{abroad.error}</ErrorNote>}
+                      {abroad.data && (
+                        <Combobox label="Program" values={setup.abroad.programId ? [setup.abroad.programId] : []} options={abroadOptions}
+                          onChange={(v) => update({ abroad: { ...setup.abroad, programId: v[v.length - 1] ?? "" } })} placeholder="Search BU Study Abroad" />
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
-              <div className="xtra">
-                <Checkbox checked={setup.summer.on} onChange={(v) => update({ summer: { ...setup.summer, on: v } })}>I&apos;d like to take summer classes</Checkbox>
-                <div className={`exp${setup.summer.on ? " open" : ""}`} inert={!setup.summer.on}>
-                  <div>
-                    <div className="xtra-b row" style={{ gap: 24 }}>
-                      {summerTerms.map((t) => (
-                        <Checkbox key={t} checked={setup.summer.terms.includes(t)} onChange={(v) => update({ summer: { ...setup.summer, terms: v ? [...setup.summer.terms, t] : setup.summer.terms.filter((x) => x !== t) } })}>{t}</Checkbox>
-                      ))}
-                    </div>
+              {honors.length > 0 && (
+                <div className="xtra">
+                  <span className="fl" id="hon-l">Honors</span>
+                  <div className="xtra-b hon-opts" role="group" aria-labelledby="hon-l">
+                    {honors.map((H) => (
+                      <Checkbox key={H.id} checked={setup.special.includes(H.id)} onChange={(v) => update({ special: v ? [...setup.special, H.id] : setup.special.filter((x) => x !== H.id) })}>
+                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{schoolName(H.school)}</span></span>
+                      </Checkbox>
+                    ))}
                   </div>
                 </div>
-              </div>
-              <div className="xtra">
-                <span className="fl" id="hon-l">Honors</span>
-                <div className="xtra-b hon-opts" role="group" aria-labelledby="hon-l">
-                  {honorOptions.map((H) => (
-                    <Checkbox key={H.id} checked={honors.includes(H.id)} onChange={(v) => update({ honors: v ? [...honors, H.id] : honors.filter((x) => x !== H.id) })}>
-                      <span className="rq-n"><span>{H.name}</span><span className="sm mu">{H.sub}</span></span>
-                    </Checkbox>
-                  ))}
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
       </div>
-      <Footer onBack={onBack} next={<button className="btn pri" type="button" onClick={() => { setTried(true); if (setup.majors.length && !tooShort) onNext(); }}>Next</button>} />
-    </section>
-  );
-}
-
-/* ---------- 1. Transcript ---------- */
-function Transcript({ setup, now, onBack, onNext }: { setup: Setup; now: Date; onBack: () => void; onNext: () => void }) {
-  const [q, setQ] = useState("");
-  const cur = termForDate(now);
-  const pastTerms = [PRE, ...termsFor(startOptions(now)[0], `December ${now.getFullYear() + 1}`).filter((t) => !t.pre && termIndex(t.name) <= termIndex(cur)).map((t) => t.name)];
-  const [addTerm, setAddTerm] = useState(cur);
-  const [manual, setManual] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const entries = setup.transcript, file = setup.transcriptFile;
-  const have = new Set(entries.map((e) => e.code));
-  const hits = q.trim() ? searchCatalog(q).filter((k) => !have.has(k)).slice(0, 6) : [];
-  const groups = [...new Set(entries.map((e) => e.term))].sort((a, b) => (a === PRE ? -1 : b === PRE ? 1 : termIndex(a) - termIndex(b)));
-  const total = entries.reduce((a, e) => a + e.credits, 0);
-  const save = (list: Entry[], f = file) => setSetup(withTranscript(setup, list, f));
-
-  function onFile(f: File | undefined) {
-    if (!f) return;
-    save([...entries.filter((e) => !SAMPLE_TRANSCRIPT.some((x) => x.code === e.code)), ...SAMPLE_TRANSCRIPT], f.name);
-  }
-  const add = (code: string) => {
-    const c = CATALOG[code];
-    save([...entries, { code, title: c.title, credits: c.credits, term: addTerm }]);
-    setQ("");
-  };
-
-  return (
-    <section className="setup-s" aria-labelledby="s2">
-      <h1 className="h1" id="s2">Your BU courses so far</h1>
-      <p className="mu lede">Courses you have taken, plus AP, transfer and test credit, start your plan off as done.</p>
-      {!file && !entries.length && !manual ? (
-        <div className="choose">
-          <label className="dz">
-            <input type="file" accept=".pdf,application/pdf" className="vh" onChange={(e) => onFile(e.target.files?.[0])} />
-            <Upload strokeWidth={SW} />
-            <span>Upload your transcript</span>
-            <span className="sm mu">The unofficial PDF from the BU Student Link</span>
-          </label>
-          <button type="button" className="dz" onClick={() => setManual(true)}>
-            <PencilLine strokeWidth={SW} />
-            <span>Add courses by hand</span>
-            <span className="sm mu">Search the BU catalog, term by term</span>
-          </button>
-        </div>
-      ) : (
-        <>
-          {file ? (
-            <div className="file">
-              <FileText strokeWidth={SW} />
-              <div><div>{file}</div><div className="sm mu" aria-live="polite">{entries.length} courses found</div></div>
-              <label className="btn s">Replace<input type="file" accept=".pdf,application/pdf" className="vh" onChange={(e) => onFile(e.target.files?.[0])} /></label>
-            </div>
-          ) : (
-            <label className="btn s file-up"><Upload strokeWidth={SW} />Upload your transcript<input type="file" accept=".pdf,application/pdf" className="vh" onChange={(e) => onFile(e.target.files?.[0])} /></label>
-          )}
-          <div className="add-row">
-            <span className="h3">Add a course</span>
-            <div className="add-grid">
-              <Listbox label="Term" value={addTerm} options={pastTerms} onChange={setAddTerm} />
-              <div className="field">
-                <label className="fl" htmlFor="tq">Course</label>
-                <div className="pick">
-                  <span className="pick-f"><Search strokeWidth={SW} aria-hidden="true" /><input id="tq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Course code or title" autoComplete="off" autoFocus={manual && !entries.length} /></span>
-                  {hits.length > 0 && (
-                    <ul className="pick-l">
-                      {hits.map((k) => <li key={k}><button type="button" onClick={() => add(k)}><span className="code">{k}</span><span className="ttl">{CATALOG[k].title}</span><span className="cr">{CATALOG[k].credits}</span></button></li>)}
-                    </ul>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-
-      {entries.length > 0 && (
-        <div className="tx">
-          <div className="tx-h"><span className="h3">Your courses</span><span className="sm mu">{entries.length} courses · {total} credits</span></div>
-          {groups.map((g) => (
-            <section className="term" key={g}>
-              <div className="th"><h3>{g}</h3><span className="tc">{entries.filter((e) => e.term === g).reduce((a, e) => a + e.credits, 0)} credits</span></div>
-              {entries.filter((e) => e.term === g).map((e) => (
-                editing === e.code ? (
-                  <EditRow key={e.code} entry={e} terms={pastTerms} onCancel={() => setEditing(null)}
-                    onSave={(n) => { save(entries.map((x) => (x.code === e.code ? n : x))); setEditing(null); }} />
-                ) : (
-                  <div className="crow tx-r" key={e.code}>
-                    <Mark s={g === PRE || termIndex(g) < termIndex(cur) ? "done" : "prog"} />
-                    <span className="code">{e.code}</span><span className="ttl">{e.title}</span>
-                    <span className="sm mu">{g === PRE ? "AP or transfer" : termIndex(g) < termIndex(cur) ? "Taken" : "In progress"}</span>
-                    <span className="cr">{e.credits}</span>
-                    <RowMenu code={e.code} onEdit={() => setEditing(e.code)} onDelete={() => save(entries.filter((x) => x.code !== e.code))} />
-                  </div>
-                )
-              ))}
-            </section>
-          ))}
-        </div>
-      )}
-      <Privacy />
-      <Footer onBack={onBack} note={file && entries.length ? "Review the courses from your upload for accuracy before you continue." : undefined}
-        next={<button className="btn pri" type="button" onClick={onNext}>Next</button>} />
+      <Footer onBack={onBack} next={<button className="btn pri" type="button" onClick={() => { setTried(true); if (setup.majors.length) onNext(); }}>Next</button>} />
     </section>
   );
 }
 
 /* ---------- 3. Review ---------- */
-function Review({ setup, now, hadPlan, onEdit, onBack, onBuild }: { setup: Setup; now: Date; hadPlan: boolean; onEdit: (i: number) => void; onBack: () => void; onBuild: (p: PlanState) => void }) {
+function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; hadPlan: boolean; onEdit: (i: number) => void; onBack: () => void; onBuilt: () => void }) {
+  const progs = usePrograms();
+  const student = useMemo(() => toStudent(setup), [setup]);
+  const key = JSON.stringify(student);
+  const checks = useAsync(key, async (signal) => {
+    const [input, capacity] = await Promise.all([api.checkInput({ student }, signal), api.creditCheck({ student }, signal)]);
+    return { input: input.issues, capacity };
+  });
+  const [confirm, setConfirm] = useState(false);
   const [building, setBuilding] = useState(false);
-  const preview = useMemo(() => buildPlan(setup, now), [setup, now]);
-  const regular = preview.terms.filter((t) => !t.pre && !t.summer);
-  const all = Object.entries(preview.rows).filter(([t]) => t !== RAIL).flatMap(([, l]) => l);
-  const placed = all.filter((k) => !isOpen(k) && !preview.done.includes(k)).length;
-  const open = all.filter(isOpen).length;
-  const toPlace = preview.rows[RAIL].length;
-  const programs = [...setup.majors, ...setup.minors].map((id) => PROGRAMS.find((p) => p.id === id)!).filter(Boolean);
-  const credits = setup.transcript.reduce((a, e) => a + e.credits, 0);
+  const [buildError, setBuildError] = useState<string | null>(null);
+  const name = (id: string) => progs.data?.programs.find((p) => p.id === id);
 
-  const chosenHonors = honorsFor(setup.majors).filter((H) => (setup.honors ?? []).includes(H.id)).map((H) => H.name);
+  async function build() {
+    setBuilding(true); setBuildError(null);
+    try {
+      const r = await api.plan({ student });
+      commitPlan(fromEngine(r, student));
+      onBuilt();
+    } catch (e) {
+      setBuildError(errorText(e));
+      setBuilding(false);
+    }
+  }
+  const cap = checks.data?.capacity;
+  const over = cap?.status === "over_capacity";
+  const onBuild = () => (over && !confirm ? setConfirm(true) : build());
+
+  const counted = setup.history.filter((e) => e.code && e.status !== "failed" && e.status !== "withdrawn");
+  const credits = counted.reduce((a, e) => a + e.credits, 0);
+  const chips = (ids: string[], kind: string) => ids.map((id) => <span className="chip ro" key={id}>{name(id)?.name ?? id}<KindTag kind={kind} /></span>);
   const rows: [string, React.ReactNode, number][] = [
-    ["Programs", <span className="row" style={{ gap: 6 }} key="p">{programs.map((p) => <span className="chip ro" key={p.id}>{p.name}<KindTag kind={p.kind} /></span>)}</span>, 1],
-    ["Terms", `${setup.start} to ${setup.finish} · ${regular.length} semesters`, 1],
-    ["Catalog year", setup.catalog, 1],
-    ["College", setup.college, 1],
-    ...(setup.abroad.on && setup.abroad.term ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{setup.abroad.term} · {setup.abroad.city || "City to choose"}</span>, 1] as [string, React.ReactNode, number]] : []),
-    ...(setup.summer.on && setup.summer.terms.length ? [["Summer classes", setup.summer.terms.join(", "), 1] as [string, React.ReactNode, number]] : []),
-    ...(chosenHonors.length ? [["Honors", chosenHonors.join(", "), 1] as [string, React.ReactNode, number]] : []),
-    ["Courses so far", setup.transcript.length ? `${setup.transcript.length} courses · ${credits} credits` : "Starting fresh", 0],
+    ["Programs", <span className="row" style={{ gap: 6 }} key="p">{chips(setup.majors, "Major")}{chips(setup.minors, "Minor")}</span>, 1],
+    ["Terms", `${termLabel(setup.entryStrm)} to ${finishLabel(finishStrm(setup))} · ${setup.years} years`, 1],
+    ["Bulletin year", setup.catalogYear, 1],
+    ["School or college", schoolName(setup.college), 1],
+    ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
+    ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{termLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
+    ...(setup.summer ? [["Summer classes", "Summers open for courses", 1] as [string, React.ReactNode, number]] : []),
+    ...(setup.special.length ? [["Honors", setup.special.map((id) => name(id)?.name ?? id).join(", "), 1] as [string, React.ReactNode, number]] : []),
+    ["Courses so far", setup.history.length ? `${counted.length} courses · ${credits} credits` : "Starting fresh", 0],
   ];
+  const issues = checks.data?.input ?? [];
 
   return (
     <section className="setup-s" aria-labelledby="s3">
       <h1 className="h1" id="s3">Review your plan</h1>
-      <p className="mu lede">BUPath lays out every semester through {setup.finish}. You can move anything afterward.</p>
+      <p className="mu lede">BUPath lays out every semester through {finishLabel(finishStrm(setup))}. You can move anything afterward.</p>
       <dl className="rv">
         {rows.map(([k, v, s]) => (
           <div className="rv-r" key={k}><dt className="mu">{k}</dt><dd>{v}</dd><button type="button" className="btn s q" onClick={() => onEdit(s)}>Edit</button></div>
         ))}
       </dl>
-      <div className="stats rv-s">
-        <div className="stat"><span className="sm mu">Courses</span><span className="h2">{placed}</span><span className="sm">planned through graduation</span></div>
-        <div className="stat"><span className="sm mu">Open slots</span><span className="h2">{open}</span><span className="sm">for BU Hub and electives</span></div>
-        <div className="stat"><span className="sm mu">To place</span><span className="h2">{toPlace}</span><span className="sm">{toPlace ? "ready for you to drag in" : "everything fits"}</span></div>
-      </div>
+
+      {checks.loading && <div className="rv-c"><Loading>Checking your courses and credits</Loading></div>}
+      {checks.error && <div className="rv-c"><ErrorNote onRetry={checks.retry}>{checks.error}</ErrorNote></div>}
+      {cap && !checks.loading && <Capacity cap={cap} />}
+      {issues.length > 0 && !checks.loading && <InputIssues issues={issues} />}
+
+      {confirm && cap && over && <OverCapacity cap={cap} setup={setup} onCancel={() => setConfirm(false)} />}
+      {buildError && <ErrorNote onRetry={build}>{buildError}</ErrorNote>}
       <Footer onBack={onBack} next={
-        <button className="btn pri" type="button" disabled={building} aria-busy={building} onClick={() => { setBuilding(true); onBuild(buildPlan(setup, new Date())); }}>
-          {building ? "Building your plan…" : hadPlan ? "Rebuild my plan" : "Build my plan"}
+        <button className="btn pri" type="button" disabled={building || checks.loading} aria-busy={building} onClick={onBuild}>
+          {building ? "Building your plan…" : confirm && over ? `Build with ${cap!.extraTerms} more ${cap!.extraTerms === 1 ? "term" : "terms"}` : hadPlan ? "Rebuild my plan" : "Build my plan"}
         </button>
       } />
+    </section>
+  );
+}
+
+function Capacity({ cap }: { cap: CapacityResult }) {
+  const fits = cap.status === "fits";
+  return (
+    <div className="stats rv-s">
+      <div className="stat"><span className="sm mu">Credits to go</span><span className="h2">{cap.neededCredits}</span><span className="sm">{cap.earnedCredits} earned or in progress</span></div>
+      <div className="stat"><span className="sm mu">Room in your terms</span><span className="h2">{cap.capacityCredits}</span><span className="sm">{cap.terms.length} terms left</span></div>
+      <div className="stat"><span className="sm mu">Fit</span><span className="h2 row" style={{ gap: 8 }}><Mark s={fits ? "done" : "left"} />{fits ? "Everything fits" : `${cap.gapCredits} over`}</span><span className="sm">{fits ? `${cap.capacityCredits - cap.neededCredits} credits to spare` : `About ${cap.extraTerms} more ${cap.extraTerms === 1 ? "term" : "terms"}`}</span></div>
+    </div>
+  );
+}
+
+function InputIssues({ issues }: { issues: InputIssue[] }) {
+  return (
+    <section className="term rv-i" aria-label="Notes on your courses">
+      <div className="th"><h3>Notes on your courses</h3><span className="tc">{issues.length}</span></div>
+      <div className="rv-ib"><IssueList issues={issues} max={6} /></div>
+    </section>
+  );
+}
+
+/** Settings each engine alternative changes. */
+function alternativePatch(change: string): Partial<Setup> | null {
+  if (/^take 4 courses/.test(change)) return { load: 4 };
+  if (/^take 5 courses/.test(change)) return { load: "overload" };
+  if (/summer/.test(change)) return { summer: true };
+  const y = /graduate in ([\d.]+) years/.exec(change);
+  if (y) return { years: Number(y[1]) as Years };
+  return null;
+}
+
+function OverCapacity({ cap, setup, onCancel }: { cap: CapacityResult; setup: Setup; onCancel: () => void }) {
+  return (
+    <section className="term over" aria-labelledby="ov-h">
+      <div className="th"><h3 id="ov-h">More courses than terms</h3><span className="tc">{cap.neededCredits} needed · {cap.capacityCredits} fit</span></div>
+      <div className="over-b">
+        <p>Your programs need {cap.neededCredits} more credits, and the {cap.terms.length} terms through {finishLabel(finishStrm(setup))} hold {cap.capacityCredits}. BUPath can add about {cap.extraTerms} more {cap.extraTerms === 1 ? "term" : "terms"} at the end, or one of these changes fits more in.</p>
+        {cap.alternatives.length > 0 && (
+          <ul className="alts">
+            {cap.alternatives.map((a) => {
+              const patch = alternativePatch(a.change);
+              return (
+                <li key={a.change}>
+                  <Mark s={a.fits ? "done" : "left"} small label={a.fits ? "Fits" : "Closer"} />
+                  <span className="alt-t">{a.change.charAt(0).toUpperCase() + a.change.slice(1)}</span>
+                  <span className="sm mu">{a.capacityCredits} credits of room</span>
+                  {patch && <button type="button" className="btn s" onClick={() => setSetup((s) => ({ ...(s ?? setup), ...patch }))}>Use this</button>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="row"><button type="button" className="btn s q" onClick={onCancel}>Close</button></div>
+      </div>
     </section>
   );
 }

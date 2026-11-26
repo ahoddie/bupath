@@ -1,84 +1,131 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Lock, Search } from "lucide-react";
-import { CATALOG, searchCatalog } from "../../lib/bupath/catalog";
-import { courseOf, kindOf, plannedCodes, type PlanState, type Status } from "../../lib/bupath/plan";
-import { useApp } from "../../lib/bupath/store";
+import { Check, CircleHelp, Info, LoaderCircle, Lock, OctagonAlert, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
+import { useCourseSearch } from "../../lib/bupath/courses";
+import { hubName } from "../../lib/bupath/labels";
+import type { Severity, Status } from "../../lib/bupath/model";
 
 export const SW = 1.75;
 
-export const STATUS_TEXT: Record<Status | "lock", string> = {
-  done: "Done", prog: "In progress", plan: "In your plan", left: "Left to place", lock: "Needs a course first",
+export type MarkKind = Status | "lock" | "alt" | "review";
+
+export const STATUS_TEXT: Record<MarkKind, string> = {
+  done: "Done", prog: "In progress", plan: "In your plan", left: "Still needed", miss: "Not completed",
+  lock: "Needs a course first", alt: "Option", review: "Needs an advisor’s review",
 };
 
-export function Mark({ s, small }: { s: Status | "lock" | "alt"; small?: boolean }) {
+export function Mark({ s, small, label }: { s: MarkKind; small?: boolean; label?: string }) {
   const cls = `mk ${s === "plan" ? "" : s}${small ? " s" : ""}`;
-  const label = s === "alt" ? "Option" : STATUS_TEXT[s];
   return (
-    <span className={cls} role="img" aria-label={label}>
+    <span className={cls} role="img" aria-label={label ?? STATUS_TEXT[s]}>
       {s === "done" && <Check strokeWidth={2.5} />}
       {s === "lock" && <Lock strokeWidth={SW} />}
+      {s === "miss" && <X strokeWidth={2} />}
+      {s === "review" && <CircleHelp strokeWidth={SW} />}
     </span>
   );
 }
 
-export function Slots({ slots }: { slots: Status[] }) {
+const SEV_TEXT: Record<Severity, string> = { error: "Needs a change", warning: "Worth a look", info: "Good to know" };
+
+/** Each severity has its own shape: octagon, triangle, circle. */
+export function IssueMark({ severity, small }: { severity: Severity; small?: boolean }) {
+  const Icon = severity === "error" ? OctagonAlert : severity === "warning" ? TriangleAlert : Info;
+  return <Icon className={`im ${severity}${small ? " s" : ""}`} strokeWidth={SW} role="img" aria-label={SEV_TEXT[severity]} />;
+}
+
+export function IssueList({ issues, max }: { issues: { severity: Severity; reason: string; code: string }[]; max?: number }) {
+  const [all, setAll] = useState(false);
+  if (!issues.length) return null;
+  const shown = all || !max ? issues : issues.slice(0, max);
   return (
-    <span className="slots" aria-hidden="true">
-      {slots.map((x, i) => <i key={i} className={`sl ${x === "plan" ? "" : "x-" + x}`} />)}
-    </span>
+    <ul className="iss">
+      {shown.map((i, k) => (
+        <li key={i.code + k} className={i.severity}><IssueMark severity={i.severity} small /><span>{i.reason}</span></li>
+      ))}
+      {max && issues.length > max && (
+        <li><button type="button" className="btn s q" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${issues.length}`}</button></li>
+      )}
+    </ul>
   );
 }
 
-export function KindTag({ program, kind }: { program?: string; kind?: string }) {
-  const plan = useApp().plan;
-  const k = kind ?? (plan && program ? kindOf(plan, program) : undefined);
-  return k ? <span className="kt">{k}</span> : null;
+export function Loading({ children, inline }: { children: React.ReactNode; inline?: boolean }) {
+  return (
+    <div className={`ld${inline ? " in" : ""}`} role="status" aria-live="polite">
+      <LoaderCircle className="spin" strokeWidth={SW} aria-hidden="true" />
+      <span>{children}</span>
+    </div>
+  );
 }
 
-export function Bar({ value, total, mini }: { value: number; total: number; mini?: boolean }) {
+export function ErrorNote({ children, onRetry }: { children: React.ReactNode; onRetry?: () => void }) {
   return (
-    <div className={`bar${mini ? " mini" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={value}>
+    <div className="errn" role="alert">
+      <OctagonAlert strokeWidth={SW} aria-hidden="true" />
+      <span>{children}</span>
+      {onRetry && <button type="button" className="btn s" onClick={onRetry}><RotateCcw strokeWidth={SW} />Try again</button>}
+    </div>
+  );
+}
+
+export function KindTag({ kind }: { kind?: string | null }) {
+  return kind ? <span className="kt">{kind}</span> : null;
+}
+
+export function HubTags({ units }: { units: string[] }) {
+  if (!units.length) return null;
+  return <div className="row" style={{ gap: 6 }}>{units.map((h) => <span key={h} className="tag hub" title={hubName(h)}>{hubName(h)}</span>)}</div>;
+}
+
+export function Bar({ value, total, mini, label }: { value: number; total: number; mini?: boolean; label?: string }) {
+  return (
+    <div className={`bar${mini ? " mini" : ""}`} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(value, total)}>
       <i style={{ width: `${total ? Math.min(100, (value / total) * 100) : 0}%` }} />
     </div>
   );
 }
 
 export function StackBar({ d, p, pl, goal }: { d: number; p: number; pl: number; goal: number }) {
-  const w = (x: number) => `${Math.min(100, (x / goal) * 100)}%`;
+  const w = (x: number) => `${Math.max(0, Math.min(100, (x / goal) * 100))}%`;
   return (
     <div className="sbar" role="img" aria-label={`${d} credits done, ${p} in progress, ${pl} planned, of ${goal}`}>
       <i className="s-d" style={{ width: w(d) }} />
-      <i className="s-p" style={{ width: w(p) }} />
+      <i className="s-p" style={{ width: w(Math.min(p, goal - d)) }} />
       <i className="s-pl" style={{ width: w(Math.max(0, Math.min(pl, goal - d - p))) }} />
     </div>
   );
 }
 
-/** Search the catalog and pick a course. `area` narrows it to one BU Hub area. */
-export function CoursePicker({ s, area, label, onPick, autoFocus }: { s: PlanState; area?: string; label: string; onPick: (code: string) => void; autoFocus?: boolean }) {
+/** Search the BU catalog and pick a course. `hub` narrows it to one BU Hub unit. */
+export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
+  label: string; onPick: (c: { code: string; title: string; credits: number }) => void; autoFocus?: boolean; hub?: string; skip?: Set<string>;
+}) {
   const [q, setQ] = useState("");
-  const inPlan = new Set(plannedCodes(s));
-  const pool = Object.keys(CATALOG).filter((k) => !inPlan.has(k) && (!area || CATALOG[k].hub.includes(area)));
-  const ready = (k: string) => { const p = CATALOG[k].prereq; return !p || inPlan.has(p) ? 0 : 1; };
-  const hits = searchCatalog(q, pool).sort((a, b) => ready(a) - ready(b)).slice(0, 6);
+  const r = useCourseSearch(q, { hub, limit: 10 });
+  const hits = r.courses.filter((c) => !skip?.has(c.code)).slice(0, 6);
+  const searching = q.trim().length > 0 || !!hub;
   return (
     <div className="pick">
       <label className="pick-f">
         <Search strokeWidth={SW} aria-hidden="true" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Course code, title or BU Hub area" aria-label={label} autoFocus={autoFocus} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={hub ? `Search ${hubName(hub)} courses` : "Course code or title"} aria-label={label} autoFocus={autoFocus} autoComplete="off" />
+        {r.loading && <LoaderCircle className="spin" strokeWidth={SW} aria-label="Searching" />}
       </label>
-      <ul className="pick-l">
-        {hits.map((k) => (
-          <li key={k}>
-            <button onClick={() => onPick(k)}>
-              <span className="code">{k}</span><span className="ttl">{courseOf(s, k)?.title}</span><span className="cr">{CATALOG[k].credits}</span>
-            </button>
-          </li>
-        ))}
-        {!hits.length && <li className="sm mu pick-e">Try another code or title</li>}
-      </ul>
+      {r.error && <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote>}
+      {searching && !r.error && (hits.length > 0 || !r.loading) && (
+        <ul className="pick-l">
+          {hits.map((c) => (
+            <li key={c.code}>
+              <button type="button" onClick={() => { onPick(c); setQ(""); }}>
+                <span className="code">{c.code}</span><span className="ttl">{c.title}</span><span className="cr">{c.credits}</span>
+              </button>
+            </li>
+          ))}
+          {!hits.length && !r.loading && <li className="sm mu pick-e">Another code or title may find it</li>}
+        </ul>
+      )}
     </div>
   );
 }

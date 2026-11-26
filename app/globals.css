@@ -426,7 +426,8 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offs
 .rmenu-m { position: absolute; right: 0; top: calc(100% + 4px); width: 160px; background: var(--paper); border: 1px solid var(--ink); border-radius: var(--r-s); z-index: 30; overflow: hidden; animation: drop var(--t-base) var(--ease); }
 .tx-e { display: grid; gap: 12px; padding: 12px; border-top: 1px solid var(--rule); background: var(--sand); }
 .tx-e-h { display: flex; gap: 16px; font-size: 14px; }
-.tx-e-f { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 12px; align-items: end; }
+.tx-e-f { display: grid; grid-template-columns: minmax(0, 1fr) 200px auto; gap: 12px; align-items: end; }
+.tx-e-h .cr { margin-left: auto; color: var(--ink-2); }
 .tx-e-b { gap: 8px; }
 .xbox { border: 1px solid var(--ink); border-radius: var(--r); margin-top: 28px; }
 .xhead { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 52px; padding: 0 16px; font: 400 18px/26px var(--serif); border-radius: var(--r); }
@@ -473,6 +474,8 @@ label.file-up { position: relative; cursor: pointer; justify-self: start; }
 .pick-l .ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-l .cr { color: var(--ink-2); font-size: 13px; }
 .pick-e { padding: 8px 10px; }
+.tx-e .pick { position: relative; }
+.tx-e .pick-l { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; background: var(--paper); border-color: var(--ink); }
 .add-pick { padding: 10px; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
 .add-f { justify-content: space-between; }
 

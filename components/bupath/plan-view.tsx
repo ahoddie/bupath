@@ -1,45 +1,71 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, TriangleAlert, X } from "lucide-react";
-import { CREDITS_TO_GRADUATE, yearLabel } from "../../lib/bupath/catalog";
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
+import { useCourseInfo } from "../../lib/bupath/courses";
+import { LAYER_LABEL, shortProgramName } from "../../lib/bupath/labels";
 import {
-  RAIL, addCourse, countsOf, courseOf, credits, hubProgress, isFreeElective, isOpen, lockedBy, moveCourse, openArea, openSlot,
-  programProgress, programsIn, programsOf, removeCourse, sortTerm, stats, status, stillToFit, termLoad, termOf, termStatus, type PlanState,
-} from "../../lib/bupath/plan";
-import { setPlan, toggleDone, usePlan } from "../../lib/bupath/store";
+  addCourse, addOpenSlot, addTerm, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
+  itemCredits, moveItem, pct, programsCounting, removeItem, requirementLabel, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
+  type HistoryEntry, type PlanState, type Setup, type UiItem, type ViewTerm, type Where,
+} from "../../lib/bupath/model";
+import { setPlan, useApp, useCheck } from "../../lib/bupath/store";
+import type { Issue } from "../../lib/bupath/api";
+import type { Strm } from "../../lib/engine/types";
 import { GradCap } from "./logo";
-import { Bar, CoursePicker, KindTag, Mark, STATUS_TEXT, SW, StackBar } from "./ui";
+import { Bar, CoursePicker, ErrorNote, HubTags, IssueList, IssueMark, KindTag, Loading, Mark, STATUS_TEXT, SW, StackBar } from "./ui";
 
-type Drag = { code: string; from: string; x: number; y: number; ox: number; oy: number; w: number; h: number; to?: string };
-function rowPrograms(s: PlanState, code: string) {
-  if (isOpen(code)) return isFreeElective(code) ? [] : ["BU Hub"];
-  return [...programsOf(s, code), ...(courseOf(s, code)?.hub.length ? ["BU Hub"] : [])];
+type Drag = { id: string; from: Where; x: number; y: number; ox: number; oy: number; w: number; h: number; to?: Where };
+const RAIL = "rail";
+
+/** Course rows in a term: major, then minor, then college and BU Hub, then electives and open slots. */
+function groupOf(plan: PlanState, it: UiItem): number {
+  if (!it.code) return 4;
+  const layers = it.for.map((f) => plan.requirements.sources.find((s) => s.setId === f.setId)?.layer);
+  if (layers.includes("major")) return 0;
+  if (layers.includes("minor") || layers.includes("special")) return 1;
+  if (layers.length) return 2;
+  return 3;
 }
+const sortItems = (plan: PlanState, items: UiItem[]) => [...items].sort((a, b) => groupOf(plan, a) - groupOf(plan, b) || (a.code ?? "~").localeCompare(b.code ?? "~"));
 
 export function PlanView() {
-  const s = usePlan();
+  const { plan, setup } = useApp() as { plan: PlanState; setup: Setup };
+  const check = useCheck();
+  const now = termAt(new Date());
   const [sel, setSel] = useState<string | null>(null);
   const [hl, setHl] = useState("");
   const [preOpen, setPreOpen] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [adding, setAdding] = useState<string | null>(null);
-  const HL = ["", ...programsIn(s).map((p) => p.name), "BU Hub"];
+  const [adding, setAdding] = useState<Strm | null>(null);
   const dragRef = useRef<Drag | null>(null);
-  const dropRect = useRef<{ code: string; left: number; top: number } | null>(null);
+  const dropRect = useRef<{ id: string; left: number; top: number } | null>(null);
   const main = useRef<HTMLDivElement>(null);
+
+  const terms = useMemo(() => viewTerms(setup, plan), [setup, plan]);
+  const codes = useMemo(() => [
+    ...plan.terms.flatMap((t) => t.items.map((i) => i.code)), ...plan.rail.map((i) => i.code), ...setup.history.map((e) => e.code),
+  ], [plan, setup]);
+  const info = useCourseInfo(codes);
+  const highlights = useMemo(() => {
+    const sets = plan.requirements.sources.filter((s) => s.layer === "major" || s.layer === "minor" || s.layer === "special");
+    return [...sets.map((s) => ({ id: s.setId, label: shortProgramName(s.name), kind: LAYER_LABEL[s.layer] })), ...plan.requirements.sources.filter((s) => s.layer === "hub").map((s) => ({ id: s.setId, label: "BU Hub", kind: "" }))];
+  }, [plan.requirements]);
 
   useLayoutEffect(() => {
     const d = dropRect.current;
     if (!d) return;
     dropRect.current = null;
-    const el = main.current?.ownerDocument.querySelector<HTMLElement>(`[data-code="${CSS.escape(d.code)}"]`);
+    const el = main.current?.ownerDocument.querySelector<HTMLElement>(`[data-id="${CSS.escape(d.id)}"]`);
     if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const b = el.getBoundingClientRect();
     el.animate([{ transform: `translate(${d.left - b.left}px,${d.top - b.top}px)` }, { transform: "none" }], { duration: 280, easing: "cubic-bezier(.16,1,.3,1)" });
-  }, [s]);
+  }, [plan]);
 
-  function onRowDown(e: RPointerEvent<HTMLElement>, code: string, from: string) {
+  const tracedItem = (it: UiItem) => !!hl && (it.for.some((f) => f.setId === hl) || (!!it.code && countsToward(plan.audit, it.code).some((c) => c.setId === hl)));
+  const tracedCode = (code: string) => !!hl && countsToward(plan.audit, code).some((c) => c.setId === hl);
+
+  function onRowDown(e: RPointerEvent<HTMLElement>, id: string, from: Where) {
     if (e.button !== 0) return;
     const row = e.currentTarget, r = row.getBoundingClientRect(), sx = e.clientX, sy = e.clientY;
     let started = false;
@@ -51,8 +77,8 @@ export function PlanView() {
       }
       const el = document.elementFromPoint(ev.clientX, ev.clientY);
       const term = el?.closest<HTMLElement>("[data-term]");
-      const to = term && term.dataset.drop !== "no" ? term.dataset.term : undefined;
-      const d = { code, from, x: ev.clientX, y: ev.clientY, ox: sx - r.left, oy: sy - r.top, w: r.width, h: r.height, to };
+      const to = term && term.dataset.drop !== "no" ? (term.dataset.term as Where) : undefined;
+      const d = { id, from, x: ev.clientX, y: ev.clientY, ox: sx - r.left, oy: sy - r.top, w: r.width, h: r.height, to };
       dragRef.current = d;
       setDrag(d);
     };
@@ -63,259 +89,323 @@ export function PlanView() {
       const d = dragRef.current;
       dragRef.current = null;
       setDrag(null);
-      if (!started) { setSel((cur) => (cur === code ? null : code)); return; }
-      if (d?.to) {
-        dropRect.current = { code, left: d.x - d.ox, top: d.y - d.oy };
-        setPlan((st) => moveCourse(st, code, d.to!));
+      if (!started) { setSel((cur) => (cur === id ? null : id)); return; }
+      if (d?.to && d.to !== d.from) {
+        dropRect.current = { id, left: d.x - d.ox, top: d.y - d.oy };
+        setPlan((st) => moveItem(st, id, d.to!));
       }
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   }
 
-  function rowEl(code: string, termName: string) {
-    const open = isOpen(code), st = status(s, code), lock = lockedBy(s, code), c = courseOf(s, code);
-    const traced = !!hl && rowPrograms(s, code).includes(hl);
-    const lifted = drag?.code === code;
+  const titleOf = (it: UiItem) => (it.code ? info.get(it.code)?.title ?? "" : it.placeholder ?? "Open slot");
+  const codeText = (it: UiItem) => (it.code ? it.code : /advisor/i.test(it.placeholder ?? "") ? "To confirm" : /abroad|coursework/i.test(it.placeholder ?? "") ? "Abroad" : "Open");
+
+  function itemRow(it: UiItem, where: Where) {
+    const issues = it.code ? courseIssues(plan.issues, it.code, where === RAIL ? undefined : where) : [];
+    const w = worst(issues);
+    const shared = it.code ? programsCounting(plan.audit, it.code).length > 1 : false;
+    const lifted = drag?.id === it.id;
+    const low = it.probability != null && it.probability < 0.5;
     return (
       <div
-        key={code}
-        data-code={code}
+        key={it.id}
+        data-id={it.id}
         role="button"
         tabIndex={0}
-        aria-pressed={sel === code}
-        className={`crow${open ? " opn" : ""}${lock ? " locked" : ""}${sel === code ? " sel" : ""}${traced ? " traced" : ""}${lifted ? " lifted" : ""}`}
-        onPointerDown={(e) => onRowDown(e, code, termName)}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(sel === code ? null : code); } }}
+        aria-pressed={sel === it.id}
+        className={`crow${it.code ? "" : " opn"}${sel === it.id ? " sel" : ""}${tracedItem(it) ? " traced" : ""}${lifted ? " lifted" : ""}${w ? " has-" + w : ""}`}
+        onPointerDown={(e) => onRowDown(e, it.id, where)}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(sel === it.id ? null : it.id); } }}
       >
         <span className="trace" />
-        <Mark s={lock ? "lock" : st} />
-        <span className="code">{open ? (isFreeElective(code) ? "Open" : "BU Hub") : code}</span>
-        <span className="ttl">{open ? openArea(code) : c?.title}</span>
-        <span className="ic">{!open && programsOf(s, code).length > 1 && <Link2 strokeWidth={SW} aria-label="Counts toward two programs" />}</span>
-        <span className="cr">{open ? 4 : c?.credits}</span>
-        {lock && <span className="why">Needs {lock} in an earlier term</span>}
+        <Mark s={it.code ? "plan" : "left"} label={it.code ? STATUS_TEXT.plan : "Open slot"} />
+        <span className="code">{codeText(it)}</span>
+        <span className="ttl">{titleOf(it)}</span>
+        <span className="ic">{w ? <IssueMark severity={w} small /> : shared ? <Link2 strokeWidth={SW} aria-label="Counts toward two programs" /> : null}</span>
+        <span className="cr">{it.credits}</span>
+        {(w === "error" || low) && <span className="why">{w === "error" ? issues.find((i) => i.severity === "error")!.reason : `${pct(it.probability)} chance BU offers it that term`}</span>}
       </div>
     );
   }
 
-  function rowsWithSlot(termName: string, list: string[]) {
-    const out = list.map((k) => rowEl(k, termName));
-    if (drag?.to === termName && drag.from !== termName) {
-      const i = sortTerm(s, [...list.filter((k) => k !== drag.code), drag.code]).indexOf(drag.code);
+  function historyRow(e: HistoryEntry) {
+    const issues = courseIssues(plan.issues, e.code, e.strm);
+    const w = worst(issues);
+    return (
+      <div key={e.id} data-id={e.id} role="button" tabIndex={0} aria-pressed={sel === e.id}
+        className={`crow hist${sel === e.id ? " sel" : ""}${tracedCode(e.code) ? " traced" : ""}`}
+        onClick={() => setSel(sel === e.id ? null : e.id)}
+        onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setSel(sel === e.id ? null : e.id); } }}>
+        <span className="trace" />
+        <Mark s={historyStatus(e)} label={historyStatusText(e, now)} />
+        <span className="code">{e.code}</span>
+        <span className="ttl">{info.get(e.code)?.title ?? e.title}</span>
+        <span className="ic">{w ? <IssueMark severity={w} small /> : null}</span>
+        <span className="cr">{e.credits}</span>
+      </div>
+    );
+  }
+
+  function rowsWithSlot(where: Where, items: UiItem[]) {
+    const sorted = sortItems(plan, items);
+    const out = sorted.map((it) => itemRow(it, where));
+    if (drag?.to === where && drag.from !== where) {
+      const f = findItem(plan, drag.id);
+      const i = f ? sortItems(plan, [...items, f.item]).indexOf(f.item) : -1;
       const slot = <div key="__slot" className="slot" style={{ height: drag.h - 8 }} />;
       if (i >= 0) out.splice(i, 0, slot); else out.push(slot);
     }
     return out;
   }
 
-  function termCard(name: string) {
-    const t = s.terms.find((x) => x.name === name)!;
-    const list = sortTerm(s, s.rows[name] ?? []);
-    const ts = termStatus(s, name), cr = credits(s, list), load = termLoad(s, name, list);
+  function termCard(t: ViewTerm) {
+    const p = t.plan;
+    const items = p?.items ?? [];
+    const hist = t.history;
+    const cr = itemCredits(items) + historyCredits(hist);
+    const regular = t.kind !== "summer" && !t.strm.endsWith("5") && !t.strm.endsWith("6");
+    const tIssues = termIssues(plan.issues, t.strm);
+    const own = tIssues.filter((i) => !i.courses.length || i.code === "TERM_UNDER_FULL_TIME" || i.code === "TERM_OVERLOAD" || i.code === "MAJOR_CAP_EXCEEDED" || i.code === "TERM_MIX_OFF");
+    const load = regular && p ? (cr > 18 ? "heavy" : cr < 12 && cr > 0 ? "light" : null) : null;
+    const w = worst(tIssues);
+    const abroad = p?.kind === "abroad";
     return (
-      <section key={name} data-term={name} className={`term${t.summer ? " summer" : ""}${load ? " " + load : ""}${drag?.to === name ? " drop" : ""}`}>
+      <section key={t.strm} data-term={t.strm} data-drop={p ? undefined : "no"} className={`term${!regular ? " summer" : ""}${load ? " " + load : ""}${drag?.to === t.strm ? " drop" : ""}${p ? "" : " past"}`}>
         <div className="th">
-          <h3>{name}</h3>
-          {ts === "prog" && <span className="now"><i />Now</span>}
-          {t.abroad && <span className="abroad"><Plane strokeWidth={SW} />{t.abroad}</span>}
+          <h3>{t.label}</h3>
+          {t.strm === now && <span className="now"><i />Now</span>}
+          {abroad && <span className="abroad"><Plane strokeWidth={SW} />Abroad</span>}
+          {t.kind === "extra" && <span className="tag">Extra term</span>}
           <span className="tc">
-            {load === "heavy" && <TriangleAlert strokeWidth={SW} aria-label="Heavy term, over 18 credits" />}
-            {load === "light" && <CircleMinus strokeWidth={SW} aria-label="Light term, under 16 credits" />}
+            {w && <IssueMark severity={w} small />}
+            {load === "heavy" && <TriangleAlert strokeWidth={SW} aria-label="Over 18 credits" />}
+            {load === "light" && <CircleMinus strokeWidth={SW} aria-label="Under 12 credits" />}
             {cr} credits
           </span>
         </div>
-        {rowsWithSlot(name, list)}
-        {adding === name ? (
+        {hist.map(historyRow)}
+        {p && rowsWithSlot(t.strm, items)}
+        {own.length > 0 && <div className="t-iss"><IssueList issues={own} max={2} /></div>}
+        {p && (adding === t.strm ? (
           <div className="add-pick">
-            <CoursePicker s={s} label={`Add a course to ${name}`} autoFocus onPick={(k) => { setPlan((st) => addCourse(st, k, name)); setAdding(null); }} />
+            <CoursePicker label={`Add a course to ${t.label}`} autoFocus skip={new Set(codes.filter((c): c is string => !!c))}
+              onPick={(c) => { setPlan((st) => addCourse(st, c, t.strm)); setAdding(null); }} />
             <div className="row add-f">
-              <button className="btn s q" onClick={() => { setPlan((st) => ({ ...st, rows: { ...st.rows, [name]: [...(st.rows[name] ?? []), openSlot("Free elective")] } })); setAdding(null); }}><Plus strokeWidth={SW} />Open slot</button>
+              <button className="btn s q" onClick={() => { setPlan((st) => addOpenSlot(st, t.strm)); setAdding(null); }}><Plus strokeWidth={SW} />Open slot</button>
               <button className="btn s q" onClick={() => setAdding(null)}>Done</button>
             </div>
           </div>
         ) : (
-          <button className="add" onClick={() => setAdding(name)}>
-            <Plus strokeWidth={SW} />Add course
-          </button>
-        )}
+          <button className="add" onClick={() => setAdding(t.strm)}><Plus strokeWidth={SW} />Add course</button>
+        ))}
       </section>
     );
   }
 
-  const pre = s.terms[0];
-  const preList = sortTerm(s, s.rows[pre.name] ?? []);
-  const years = [...new Set(s.terms.filter((t) => !t.pre).map((t) => t.year))];
+  const pre = beforeBU(setup);
+  const years = [...new Set(terms.map((t) => t.year))].sort((a, b) => a - b);
   const lastYear = years[years.length - 1];
-  const ghost = drag && drag.x !== undefined ? drag : null;
+  const grad = graduationOf(plan);
+  const ghost = drag;
+  const ghostItem = ghost ? findItem(plan, ghost.id)?.item : null;
+  const selItem = sel ? findItem(plan, sel) : null;
+  const selHist = sel ? setup.history.find((e) => e.id === sel) : null;
+  const first = terms[0]?.strm ?? setup.entryStrm;
 
   return (
     <div className="pv">
       <div className="pv-bar">
         <div className="seg" role="group" aria-label="Highlight courses">
-          {HL.map((p) => (
-            <button key={p || "all"} aria-pressed={hl === p} onClick={() => setHl(p)}>
-              {p || "All"}<KindTag program={p} />
-            </button>
-          ))}
+          <button aria-pressed={hl === ""} onClick={() => setHl("")}>All</button>
+          {highlights.map((h) => <button key={h.id} aria-pressed={hl === h.id} onClick={() => setHl(h.id)}>{h.label}<KindTag kind={h.kind} /></button>)}
         </div>
-        <span className="sm mu">{s.terms[1]?.name} to {s.graduation} · {CREDITS_TO_GRADUATE} credits</span>
+        <span className="row pv-st">
+          <CheckStatus issues={plan.issues} state={check.state} error={check.error} retry={check.retry} />
+          <span className="sm mu">{termLabel(first)} to {grad ? termLabel(grad) : termLabel(plan.targetGraduationStrm)} · {plan.requirements.totalCredits} credits</span>
+        </span>
       </div>
       <div className="pv-body">
         <div className="pv-main" ref={main}>
-          <button className="pre-row" aria-expanded={preOpen} onClick={() => setPreOpen(!preOpen)}>
-            <Mark s="done" small /><span>Before BU</span>
-            <span className="sm mu">{credits(s, preList)} credits · AP, transfer and test credit</span>
-            <ChevronDown className="chev" strokeWidth={SW} />
-          </button>
-          <div className={`exp${preOpen ? " open" : ""}`} inert={!preOpen}>
-            <div>
-              <section className="term pre-term" data-term={pre.name} data-drop="no">
-                <div className="th"><h3>Before BU</h3><span className="tc">{credits(s, preList)} credits</span></div>
-                {preList.map((k) => rowEl(k, pre.name))}
-              </section>
-            </div>
-          </div>
+          {pre.length > 0 && (
+            <>
+              <button className="pre-row" aria-expanded={preOpen} onClick={() => setPreOpen(!preOpen)}>
+                <Mark s="done" small /><span>Before BU</span>
+                <span className="sm mu">{historyCredits(pre)} credits · AP, transfer and test credit</span>
+                <ChevronDown className="chev" strokeWidth={SW} />
+              </button>
+              <div className={`exp${preOpen ? " open" : ""}`} inert={!preOpen}>
+                <div>
+                  <section className="term pre-term" data-term="pre" data-drop="no">
+                    <div className="th"><h3>Before BU</h3><span className="tc">{historyCredits(pre)} credits</span></div>
+                    {pre.map(historyRow)}
+                  </section>
+                </div>
+              </div>
+            </>
+          )}
           {years.map((y) => {
-            const ts = s.terms.filter((t) => t.year === y);
-            const regular = ts.filter((t) => !t.summer);
-            const summers = ts.filter((t) => t.summer);
-            const shown = summers.filter((t) => (s.rows[t.name] ?? []).length || s.summers.includes(t.name));
-            const hidden = summers.filter((t) => !shown.includes(t));
+            const ts = terms.filter((t) => t.year === y);
+            const regular = ts.filter((t) => t.strm.endsWith("1") || t.strm.endsWith("8"));
+            const summers = ts.filter((t) => !regular.includes(t));
+            const springYear = Number(yearSpan(setup.entryStrm, y).slice(0, 4)) + 1;
+            const summerStrm = `2${String(springYear % 100).padStart(2, "0")}5`;
+            const canAddSummer = y < lastYear && !summers.length && summerStrm > now && plan.terms.length > 0;
             return (
               <div className="yr" key={y}>
                 <div className="yr-h">
                   <span className="yr-n">Year {y}</span>
-                  <span className="sm mu">{yearLabel(s.terms, y)}</span>
-                  {y < lastYear && hidden.length > 0 && (
-                    <button className="addsum" onClick={() => setPlan((st) => ({ ...st, summers: [...st.summers, hidden[0].name] }))}>
-                      <Plus strokeWidth={SW} />Summer
-                    </button>
+                  <span className="sm mu">{yearSpan(setup.entryStrm, y)}</span>
+                  {canAddSummer && (
+                    <button className="addsum" onClick={() => setPlan((st) => addTerm(st, summerStrm))}><Plus strokeWidth={SW} />Summer</button>
                   )}
                 </div>
-                <div className="yr-t">{regular.map((t) => termCard(t.name))}{shown.map((t) => termCard(t.name))}</div>
+                <div className="yr-t">{regular.map(termCard)}{summers.map(termCard)}</div>
               </div>
             );
           })}
           <div className="grad">
             <GradCap />
-            <div><div className="h3">Graduation</div><div className="sm mu">{s.graduation}</div></div>
+            <div><div className="h3">Graduation</div><div className="sm mu">{grad ? termLabel(grad) : "Still to plan"}{grad && grad > plan.targetGraduationStrm ? ` · your target is ${termLabel(plan.targetGraduationStrm)}` : ""}</div></div>
           </div>
         </div>
         <aside className="pv-rail" aria-label="Details">
-          {sel && (termOf(s, sel) ? <CourseDetail s={s} code={sel} onClose={() => setSel(null)} /> : null)}
-          {(!sel || !termOf(s, sel)) && <Overview s={s} />}
+          {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={() => setSel(null)} />
+            : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={() => setSel(null)} />
+            : <Overview plan={plan} checking={check.state === "checking"} />}
           <section className="term" data-term={RAIL}>
-            <div className="th"><h3>To place</h3><span className="tc">{(s.rows[RAIL] ?? []).length} open</span></div>
-            {rowsWithSlot(RAIL, sortTerm(s, s.rows[RAIL] ?? []))}
+            <div className="th"><h3>To place</h3><span className="tc">{plan.rail.length} {plan.rail.length === 1 ? "course" : "courses"}</span></div>
+            {rowsWithSlot(RAIL, plan.rail)}
           </section>
         </aside>
       </div>
-      {ghost && (
+      {ghost && ghostItem && (
         <div className="ghost crow" style={{ left: ghost.x - ghost.ox, top: ghost.y - ghost.oy, width: ghost.w }} aria-hidden="true">
-          <Mark s={status(s, ghost.code)} />
-          <span className="code">{isOpen(ghost.code) ? (isFreeElective(ghost.code) ? "Open" : "BU Hub") : ghost.code}</span>
-          <span className="ttl">{isOpen(ghost.code) ? openArea(ghost.code) : courseOf(s, ghost.code)?.title}</span>
-          <span className="cr">4</span>
+          <Mark s={ghostItem.code ? "plan" : "left"} />
+          <span className="code">{codeText(ghostItem)}</span>
+          <span className="ttl">{titleOf(ghostItem)}</span>
+          <span className="cr">{ghostItem.credits}</span>
         </div>
       )}
     </div>
   );
 }
 
-function Overview({ s }: { s: PlanState }) {
-  const st = stats(s), hub = hubProgress(s), fit = stillToFit(s);
-  const groups: [React.ReactNode, number, number, string][] = [
-    [s.college, st.d, st.goal, "credits"],
-    ...programProgress(s).map(({ program, done, need }) => [<>{program.name}<KindTag kind={program.kind} /></>, done, need, "courses"] as [React.ReactNode, number, number, string]),
-    ["BU Hub", hub.done, hub.total, "units"],
-  ];
-  const planned = st.d + st.p + st.pl + st.o;
+function CheckStatus({ issues, state, error, retry }: { issues: Issue[]; state: string; error?: string; retry?: () => void }) {
+  if (state === "checking") return <Loading inline>Checking your plan</Loading>;
+  if (state === "error") return <span className="row ck-err" role="alert"><IssueMark severity="error" small /><span className="sm">The latest check is waiting: {error}</span>{retry && <button className="btn s" onClick={retry}><RefreshCw strokeWidth={SW} />Check again</button>}</span>;
+  const n = { error: issues.filter((i) => i.severity === "error").length, warning: issues.filter((i) => i.severity === "warning").length };
+  return (
+    <span className="row ck" aria-live="polite">
+      {n.error > 0 && <span className="ck-n"><IssueMark severity="error" small />{n.error} to change</span>}
+      {n.warning > 0 && <span className="ck-n"><IssueMark severity="warning" small />{n.warning} to look at</span>}
+      {!n.error && !n.warning && <span className="ck-n"><Mark s="done" small />Plan checks out</span>}
+    </span>
+  );
+}
+
+function Overview({ plan, checking }: { plan: PlanState; checking: boolean }) {
+  const a = plan.audit;
+  const goal = plan.requirements.totalCredits;
+  const wide = plan.issues.filter((i) => !i.strm && (i.severity === "error" || i.code === "REQUIREMENT_NEEDS_REVIEW"));
+  if (!a) return <div className="cd">{checking ? <Loading>Checking your plan</Loading> : <ErrorNote>The audit for this plan is still to come</ErrorNote>}</div>;
+  const { completed: d, inProgress: p, planned: pl, total } = a.credits;
+  const groups = a.sets.filter((s) => s.layer !== "university");
   return (
     <div className="cd">
-      <div className="h2">{planned >= st.goal ? `On track for ${s.graduation}` : `${st.goal - planned} credits to plan`}</div>
-      <div className="sm mu" style={{ margin: "2px 0 12px" }}>{st.d} done · {st.p} in progress · {st.pl} planned · {st.o} open</div>
-      <StackBar {...st} />
+      <div className="h2">{total >= goal ? "On track to graduate" : `${goal - total} credits to plan`}</div>
+      <div className="sm mu" style={{ margin: "2px 0 12px" }}>{d} done · {p} in progress · {pl} planned</div>
+      <StackBar d={d} p={p} pl={pl} goal={goal} />
       <div className="legend"><span><i className="lg s-d" />Done</span><span><i className="lg s-p" />In progress</span><span><i className="lg s-pl" />Planned</span></div>
       <h5>Requirements</h5>
       <div className="gp">
-        {groups.map(([n, d, t, u], i) => (
-          <div className="gp-r" key={i}>
-            <div className="row"><span>{n}</span><span className="sm mu">{d} of {t} {u}</span></div>
-            <Bar value={d} total={t} mini />
-          </div>
-        ))}
+        {groups.map((s) => {
+          const need = s.appliedCredits + s.missingCredits + s.unresolvedCredits;
+          return (
+            <div className="gp-r" key={s.setId}>
+              <div className="row"><span>{s.layer === "hub" ? "BU Hub" : s.layer === "college" ? s.name.split(":")[0] : shortProgramName(s.name)}<KindTag kind={s.layer === "hub" || s.layer === "college" ? null : LAYER_LABEL[s.layer]} /></span><span className="sm mu">{Math.min(s.appliedCredits, need)} of {need} credits</span></div>
+              <Bar value={s.appliedCredits} total={need} mini label={s.name} />
+            </div>
+          );
+        })}
       </div>
-      {fit.length > 0 && (
+      {wide.length > 0 && (
         <>
           <h5>Still to fit in</h5>
-          <ul>{fit.map((f) => <li key={f}><Mark s="left" small />{f}</li>)}</ul>
+          <IssueList issues={wide} max={4} />
         </>
       )}
     </div>
   );
 }
 
-function CourseDetail({ s, code, onClose }: { s: PlanState; code: string; onClose: () => void }) {
-  const [menu, setMenu] = useState(false);
-  const term = termOf(s, code)!;
-  const open = isOpen(code);
-  const moveTo = (to: string) => { setPlan((st) => moveCourse(st, code, to)); setMenu(false); };
-  const targets = [...s.terms.filter((t) => !t.pre).map((t) => t.name), RAIL];
-  const actions = (
+function CountsToward({ plan, code, fallback }: { plan: PlanState; code: string | null; fallback: UiItem["for"] }) {
+  const counted = code ? countsToward(plan.audit, code) : [];
+  const rows = counted.length ? counted.map((c) => ({ set: c.set, layer: c.layer, req: c.requirement }))
+    : fallback.map((f) => {
+      const src = plan.requirements.sources.find((s) => s.setId === f.setId);
+      return { set: setName(plan, f.setId), layer: src?.layer ?? "", req: requirementLabel(plan.audit, f.setId, f.path) };
+    });
+  return (
     <>
+      <h5>Counts toward</h5>
+      <ul>
+        {rows.length
+          ? rows.map((r, i) => <li key={i}><span>{r.layer === "hub" ? "BU Hub" : shortProgramName(r.set)}</span><KindTag kind={r.layer === "hub" ? null : LAYER_LABEL[r.layer]} />{r.req && <span className="mu">{r.req}</span>}</li>)
+          : <li><span className="tag">Free elective</span></li>}
+      </ul>
+    </>
+  );
+}
+
+function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanState; item: UiItem; where: Where; title: string; hub: string[]; onClose: () => void }) {
+  const [menu, setMenu] = useState(false);
+  const termText = where === RAIL ? "To place" : termLabel(where);
+  const issues = item.code ? courseIssues(plan.issues, item.code, where === RAIL ? undefined : where) : [];
+  const moveTo = (to: Where) => { setPlan((st) => moveItem(st, item.id, to)); setMenu(false); };
+  const targets: Where[] = [...plan.terms.map((t) => t.strm as Where), RAIL];
+  const termCr = (w: Where) => itemCredits(w === RAIL ? plan.rail : plan.terms.find((t) => t.strm === w)?.items ?? []);
+  return (
+    <div className="cd">
+      <div className="cd-h"><span className="code">{item.code ?? "Open slot"}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
+      <div className="h2">{title}</div>
+      <div className="sm mu">{item.credits} credits · {termText}{item.probability != null && !Number.isNaN(item.probability) ? ` · ${pct(item.probability)} chance BU offers it then` : ""}</div>
+      {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
+      <h5>Why it’s here</h5>
+      <p className="sm">{item.movedFrom ? `You moved this from ${item.movedFrom === RAIL ? "To place" : termLabel(item.movedFrom)}. ` : ""}{item.reason}</p>
+      <CountsToward plan={plan} code={item.code} fallback={item.for} />
+      {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}
+      {!item.code && (
+        <>
+          <h5>Fill this slot</h5>
+          <CoursePicker key={item.id} label={`Find a course for ${title}`}
+            onPick={(c) => { setPlan((st) => addCourse(st, c, where, item.id)); onClose(); }} />
+        </>
+      )}
       <div className="row" style={{ marginTop: 14 }}>
         <button className="btn s" aria-expanded={menu} onClick={() => setMenu(!menu)}><ArrowRightLeft strokeWidth={SW} />Move to</button>
-        {!open && <button className="btn s q" onClick={() => toggleDone(code)}>{s.done.includes(code) ? "Mark not done" : "Mark done"}</button>}
-        <button className="btn s q" onClick={() => { setPlan((st) => removeCourse(st, code)); onClose(); }}><X strokeWidth={SW} />Remove</button>
+        <button className="btn s q" onClick={() => { setPlan((st) => removeItem(st, item.id)); onClose(); }}><X strokeWidth={SW} />Remove</button>
       </div>
       {menu && (
         <div className="menu" role="menu">
-          {targets.map((t) => <button key={t} role="menuitem" aria-current={t === term} onClick={() => moveTo(t)}>{t}<span className="sm mu">{credits(s, s.rows[t] ?? [])} credits</span></button>)}
+          {targets.map((t) => <button key={t} role="menuitem" aria-current={t === where} onClick={() => moveTo(t)}>{t === RAIL ? "To place" : termLabel(t)}<span className="sm mu">{termCr(t)} credits</span></button>)}
         </div>
       )}
-    </>
+    </div>
   );
+}
 
-  if (open) {
-    const a = openArea(code), hub = !isFreeElective(code);
-    return (
-      <div className="cd">
-        <div className="cd-h"><span className="code">{hub ? "BU Hub" : "Open slot"}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
-        <div className="h2">{a}</div>
-        <div className="sm mu">4 credits · {term}</div>
-        <h5>Fill this slot</h5>
-        <CoursePicker key={code} s={s} area={hub ? a : undefined} label={`Find a course for ${a}`} onPick={(k) => { setPlan((st) => addCourse(st, k, term, code)); onClose(); }} />
-        {actions}
-      </div>
-    );
-  }
-
-  const c = courseOf(s, code)!, st = status(s, code), counts = countsOf(s, code);
+function HistoryDetail({ plan, e, now, title, hub, onClose }: { plan: PlanState; e: HistoryEntry; now: Strm; title: string; hub: string[]; onClose: () => void }) {
+  const issues = courseIssues(plan.issues, e.code, e.strm);
   return (
     <div className="cd">
-      <div className="cd-h"><span className="code">{code}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
-      <div className="h2">{c.title}</div>
-      <div className="sm mu">{c.credits} credits · {term} · {STATUS_TEXT[st]}</div>
-      <h5>Counts toward</h5>
-      <ul>
-        {counts.length
-          ? counts.map(([p, r]) => <li key={p + r}><Mark s={st} small />{p}<KindTag program={p} /><span className="mu">{r}</span></li>)
-          : <li><span className="tag">Elective</span></li>}
-      </ul>
-      {c.hub.length > 0 && (
-        <>
-          <h5>BU Hub</h5>
-          <div className="row" style={{ gap: 6 }}>{c.hub.map((h) => <span key={h} className="tag hub">{h}</span>)}</div>
-        </>
-      )}
-      {c.prereq && (
-        <>
-          <h5>Before this</h5>
-          <ul><li><Mark s={termOf(s, c.prereq) ? status(s, c.prereq) : "left"} small /><span className="code">{c.prereq}</span>{courseOf(s, c.prereq)?.title}</li></ul>
-        </>
-      )}
-      {actions}
+      <div className="cd-h"><span className="code">{e.code}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
+      <div className="h2">{title}</div>
+      <div className="sm mu">{e.credits} credits · {e.strm ? termLabel(e.strm) : "Before BU"} · {historyStatusText(e, now)}</div>
+      {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
+      <CountsToward plan={plan} code={e.code} fallback={[]} />
+      {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}
     </div>
   );
 }
