@@ -329,6 +329,7 @@ function compile(tree: RuleNode, cpc: number): Compiled {
     credits: number | null,
     scopeGates: Gate[],
     group?: string,
+    inOverlap = false,
   ): Tpl => {
     const resolved = leaves.filter((l) => l.kind === "course" || !isUnresolvedFilter(l.filter));
     const single = node.type === "course";
@@ -346,14 +347,16 @@ function compile(tree: RuleNode, cpc: number): Compiled {
       hasUnresolvedOption: resolved.length < leaves.length,
       gates: single ? [] : scopeGates,
       group,
-      overlap: isOverlapNode(node, path),
+      // a condition ("at least one must…") reaches the options inside it
+      overlap: inOverlap || isOverlapNode(node, path),
     };
     slots.push(slot);
     return { kind: "slot", slot };
   };
 
-  const go = (node: RuleNode, path: string, excluded: Leaf[], scopeGates: Gate[], group?: string): Tpl => {
+  const go = (node: RuleNode, path: string, excluded: Leaf[], scopeGates: Gate[], group?: string, inOverlap = false): Tpl => {
     const here = node.label ?? group;
+    const ov = inOverlap || isOverlapNode(node, path);
     const children = "children" in node && Array.isArray(node.children) ? node.children : [];
     // exclusions and max_from among the children apply to the whole subtree
     let ex = excluded;
@@ -379,40 +382,40 @@ function compile(tree: RuleNode, cpc: number): Compiled {
 
     switch (node.type) {
       case "course":
-        return mkSlot(node, path, [{ kind: "course", code: node.course }], ex, 1, null, sg, group);
+        return mkSlot(node, path, [{ kind: "course", code: node.course }], ex, 1, null, sg, group, ov);
       case "pattern":
         if (node.credits != null)
-          return mkSlot(node, path, [{ kind: "pattern", filter: node.filter }], ex, Math.ceil(node.credits / cpc), node.credits, sg, group);
-        return mkSlot(node, path, [{ kind: "pattern", filter: node.filter }], ex, node.count ?? 1, null, sg, group);
+          return mkSlot(node, path, [{ kind: "pattern", filter: node.filter }], ex, Math.ceil(node.credits / cpc), node.credits, sg, group, ov);
+        return mkSlot(node, path, [{ kind: "pattern", filter: node.filter }], ex, node.count ?? 1, null, sg, group, ov);
       case "credits_from":
-        return mkSlot(node, path, leavesOf(node), ex, Math.ceil(node.credits / cpc), node.credits, sg, group);
+        return mkSlot(node, path, leavesOf(node), ex, Math.ceil(node.credits / cpc), node.credits, sg, group, ov);
       case "one_of":
       case "n_of": {
         const n = node.type === "one_of" ? 1 : node.n ?? active.length;
         // over simple leaves, n_of reads as "n courses from these" (gated max_from courses included)
         if (active.every(({ ch }) => isSimpleLeaf(ch)))
-          return mkSlot(node, path, active.flatMap(({ ch }) => leavesOf(ch)), ex, n, null, sg, group);
+          return mkSlot(node, path, active.flatMap(({ ch }) => leavesOf(ch)), ex, n, null, sg, group, ov);
         const need = Math.min(n, active.length);
         return {
           kind: "choice",
           node,
           path,
           need,
-          children: active.map(({ ch, i }) => go(ch, `${path}.${i}`, ex, sg, here)),
+          children: active.map(({ ch, i }) => go(ch, `${path}.${i}`, ex, sg, here, ov)),
         };
       }
       case "all_of": {
         // an all_of whose only content is gated courses (max_from alone) is a capped union
         if (active.length === 0 && sg.length > scopeGates.length) {
           const g = sg[sg.length - 1];
-          return mkSlot(node, path, [], ex, g.maxCourses, null, [g], group);
+          return mkSlot(node, path, [], ex, g.maxCourses, null, [g], group, ov);
         }
         return {
           kind: "all",
           node,
           path,
           children: children.map((ch, i) =>
-            active.some((a) => a.i === i) ? go(ch, `${path}.${i}`, ex, sg, here) : ({ kind: "info", node: ch, path: `${path}.${i}` } as Tpl),
+            active.some((a) => a.i === i) ? go(ch, `${path}.${i}`, ex, sg, here, ov) : ({ kind: "info", node: ch, path: `${path}.${i}` } as Tpl),
           ),
         };
       }
@@ -611,7 +614,8 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
     const reward = -(1000 * c.credits + 100) - 10 * checks.filter((s) => slotAccepts(s, c.code, catalog) === "direct").length;
     const gatesUsed = new Set<string>();
     for (const { s, how } of targets) {
-      if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward) });
+      // a slot that names the course comes first, so a broader slot it also fits stays open for another course
+      if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward - (s.single ? 0.5 : 0)) });
       else if (how && !gatesUsed.has(how.id)) {
         gatesUsed.add(how.id);
         ensureGate(how);

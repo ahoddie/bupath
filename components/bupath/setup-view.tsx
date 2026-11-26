@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Sprout, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { api, errorText, type CapacityResult, type InputIssue, type ProgramSummary, type TranscriptResponse } from "../../lib/bupath/api";
+import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
   blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
@@ -513,6 +514,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
     setBuilding(true); setBuildError(null);
     try {
       const r = await api.plan({ student });
+      rememberCourses(r.courses ?? []);
       commitPlan(fromEngine(r, student));
       onBuilt();
     } catch (e) {

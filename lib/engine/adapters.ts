@@ -3,7 +3,9 @@
  * the Supabase tables in its migration) to engine types. No file or network
  * access here; `node/load-bupath-data.ts` reads the files.
  */
+import { parseCode } from "./rules";
 import { parseStrm } from "./terms";
+import { LANGUAGE_DEPTS } from "./timing";
 import type {
   AbroadProgram,
   Course,
@@ -234,4 +236,38 @@ function withoutSelf(node: RuleNode | null, code: string): RuleNode | null {
   if (node.type === "all_of" || node.type === "one_of") return kids.length === 1 ? kids[0] : { ...node, children: kids };
   if (node.type === "n_of") return { ...node, n: Math.min(node.n ?? kids.length, kids.length), children: kids } as RuleNode;
   return { ...node, children: kids } as RuleNode;
+}
+
+/**
+ * Rules for what the scraped Bulletin leaves out:
+ * - a language course past the fourth semester whose prerequisite did not parse needs the language's
+ *   fourth-semester course (CAS LF 350 after CAS LF 212), as the Bulletin's
+ *   "Level 1 Advanced course or equivalent" lines say in words;
+ * - a lettered abroad section (CAS LF 343E) that never runs on a US campus is abroad only;
+ * - a course a program lists in several terms is repeatable.
+ */
+export function fillCatalogGaps(catalog: ReadonlyMap<string, Course>, sections: SectionRow[], trees: (RuleNode | null)[] = []): void {
+  // a course a program of study lists in several terms ("CFA TH 339 Production (2 terms)") repeats
+  const walk = (n: RuleNode | null | undefined) => {
+    if (!n) return;
+    if (n.type === "pattern" && (n.count ?? 1) > 1) {
+      const f = n.filter;
+      if (f.school && f.dept && f.min_number != null && f.min_number === f.max_number) {
+        const c = catalog.get(`${f.school} ${f.dept} ${f.min_number}`);
+        if (c) c.repeatable = true;
+      }
+    }
+    if ("children" in n && Array.isArray(n.children)) n.children.forEach(walk);
+  };
+  trees.forEach(walk);
+  const home = new Set(sections.filter((s) => s.campus_location && US_CAMPUS.test(s.campus_location)).map((s) => s.course_code));
+  for (const c of catalog.values()) {
+    const p = parseCode(c.code);
+    if (!p) continue;
+    if (/\d{3}E$/.test(c.code) && p.school !== "CGS" && !home.has(c.code)) c.abroadOnly = true;
+    if (LANGUAGE_DEPTS.includes(p.dept) && p.numeric > 212 && p.numeric < 500 && !c.prerequisites) {
+      const fourth = `${p.school} ${p.dept} 212`;
+      if (catalog.has(fourth)) c.prerequisites = { type: "course", course: fourth };
+    }
+  }
 }

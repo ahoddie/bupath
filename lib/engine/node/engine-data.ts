@@ -16,6 +16,7 @@ import {
   courseFromRow,
   offeringHistoryFromSections,
   abroadOnlyCourses,
+  fillCatalogGaps,
   type AbroadRow,
   type CourseRow,
   type ProgramFile,
@@ -322,6 +323,7 @@ export async function loadEngineData(o: LoadOptions = {}): Promise<EngineData> {
     const c = catalog.get(code);
     if (c) c.abroadOnly = true;
   }
+  fillCatalogGaps(catalog, raw.sections, raw.library.programs.map((p) => p.rule_tree));
   catalogIndex(catalog);
   const abroadPrograms = new Map(raw.abroad.map((r) => [r.id, abroadProgramFromRow(r)]));
   const years = [...new Set(raw.library.programs.map((p) => p.catalog_year).concat(raw.library.layers.map((l) => l.catalog_year)))].sort();

@@ -3,10 +3,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { useCourseInfo } from "../../lib/bupath/courses";
-import { LAYER_LABEL, shortProgramName } from "../../lib/bupath/labels";
+import { api } from "../../lib/bupath/api";
+import { useAsync } from "../../lib/bupath/use-async";
+import { LAYER_LABEL, hubName, shortProgramName } from "../../lib/bupath/labels";
 import {
   addCourse, addOpenSlot, addTerm, advisorSlots, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
-  itemCredits, moveItem, pct, programsCounting, removeItem, requirementLabel, setConfirmed, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
+  itemCredits, moveItem, pct, toEnginePlan, toStudent, programsCounting, removeItem, requirementLabel, setConfirmed, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
   type HistoryEntry, type PlanState, type Setup, type UiItem, type ViewTerm, type Where,
 } from "../../lib/bupath/model";
 import { setPlan, useApp, useCheck } from "../../lib/bupath/store";
@@ -422,6 +424,7 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
         </div>
       )}
       {hub.length > 0 && <><h5>BU Hub</h5><HubTags units={hub} /></>}
+      {item.code && where !== RAIL && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
       {!item.code && (
         <>
           <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose the course your advisor confirmed" : "Fill this slot"}</h5>
@@ -439,6 +442,34 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
         </div>
       )}
     </div>
+  );
+}
+
+/** A course that counts only toward the Hub: others with the same units that BU likely runs that term. */
+function HubAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; item: UiItem; strm: Strm; onSwap: () => void }) {
+  const { setup } = useApp() as { setup: Setup };
+  const counted = countsToward(plan.audit, item.code!).filter((c) => c.layer !== "university");
+  const hubOnly = counted.length > 0 && counted.every((c) => c.layer === "hub");
+  const r = useAsync(hubOnly ? `${item.code}|${strm}|${plan.checkedKey ?? plan.rev}` : null, (signal) =>
+    api.hubAlternatives({ student: toStudent(setup), plan: toEnginePlan(plan), code: item.code!, strm }, signal));
+  if (!hubOnly) return null;
+  const list = r.data?.alternatives ?? [];
+  if (!r.loading && !r.error && !list.length) return null;
+  return (
+    <>
+      <h5>Other Hub courses for {termLabel(strm)}</h5>
+      {r.error ? <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote> : r.loading && !r.data ? <Loading>Finding other Hub courses</Loading> : (
+        <ul className="alts hub-alts">
+          {list.map((a) => (
+            <li key={a.code}>
+              <span className="alt-t"><span className="code">{a.code}</span> {a.title}<span className="sm mu"> · {a.units.map(hubName).join(", ")} · {pct(a.probability)} chance</span></span>
+              <button className="btn s q" aria-label={`Swap in ${a.code}`}
+                onClick={() => { setPlan((st) => addCourse(st, { code: a.code, credits: a.credits, title: a.title }, strm, item.id)); onSwap(); }}>Swap</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 

@@ -74,7 +74,8 @@ export const catalogYearFor = (strm: Strm) => academicYear(strm);
 export function entryOptions(now: Date): Strm[] {
   const y = now.getFullYear(), out: Strm[] = [];
   for (let k = y - 5; k <= y + 1; k++) out.push(strmOf("spring", k), strmOf("fall", k));
-  return out.filter((s) => s <= nextTerm(termAt(now), false));
+  // past starts for a transcript, and incoming students through the fall after next
+  return out.filter((s) => s <= strmOf("fall", y + 1));
 }
 
 /** May for a spring finish, December for a fall finish. */

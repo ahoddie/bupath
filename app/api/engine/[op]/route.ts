@@ -14,6 +14,7 @@ const ops: Record<string, (body: never) => Promise<unknown>> = {
   plan: (b) => engine.runPlan(b),
   "check-plan": (b) => engine.checkPlan(b),
   offerings: (b) => engine.lookupOfferings(b),
+  "hub-alternatives": (b) => engine.hubAlternatives(b),
 };
 
 async function bodyOf(request: Request, op: string): Promise<unknown> {

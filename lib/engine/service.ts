@@ -7,13 +7,15 @@
  */
 import { audit, buildPool, type AuditResult } from "./audit";
 import { creditCheck, type CapacityResult } from "./capacity";
+import { courseInfos, type CourseInfo } from "./course-info";
 import type { EngineData } from "./node/engine-data";
 import { planDegree, type PlannerOptions } from "./planner";
 import { buildRequirements, type BuiltRequirements, type ProgramSelection } from "./requirements";
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
-import type { CourseRecord, OfferingPrediction, Plan, Preferences, Strm, Student } from "./types";
+import { evalPrereq } from "./rules";
+import type { CourseRecord, OfferingPrediction, Plan, Preferences, RuleNode, Strm, Student } from "./types";
 import { validatePlan, type Issue } from "./validate";
 import { validateInput, type InputIssue } from "./validate-input";
 
@@ -195,14 +197,16 @@ export function runCreditCheck(data: EngineData, req: StudentRequest): CapacityR
 export function runPlan(
   data: EngineData,
   req: StudentRequest & { startStrm?: Strm; options?: Omit<PlannerOptions, "timing"> },
-): { requirements: ReturnType<typeof requirementsSummary>; plan: Plan; audit: AuditResult; issues: Issue[] } {
+): { requirements: ReturnType<typeof requirementsSummary>; plan: Plan; audit: AuditResult; issues: Issue[]; courses: CourseInfo[] } {
   const s = check(req);
   const { student, built } = studentOf(data, s);
   const timing = timingOf(data, student);
   const startStrm = req.startStrm ?? nextTerm(nowOf(req), student.prefs.summer);
   const r = planDegree({ catalog: data.catalog, student, startStrm, offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { ...req.options, timing } });
   const issues = validatePlan({ catalog: data.catalog, student, plan: r.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, auditResult: r.audit, timing });
-  return { requirements: requirementsSummary(built), plan: r.plan, audit: r.audit, issues };
+  // titles and Hub units for every course the plan page shows, so it paints them on arrival
+  const courses = courseInfos(data.catalog, [...r.plan.terms.flatMap((t) => t.items.map((i) => i.code)), ...student.history.map((h) => h.code), ...r.plan.flags.flatMap((f) => f.courses)]);
+  return { requirements: requirementsSummary(built), plan: r.plan, audit: r.audit, issues, courses };
 }
 
 export function checkPlan(data: EngineData, req: StudentRequest & { plan: Plan }): { issues: Issue[] } {
@@ -210,6 +214,76 @@ export function checkPlan(data: EngineData, req: StudentRequest & { plan: Plan }
   if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
   const { student } = studentOf(data, s);
   return { issues: validatePlan({ catalog: data.catalog, student, plan: req.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, timing: timingOf(data, student) }) };
+}
+
+export interface HubAlternative {
+  code: string;
+  title: string;
+  credits: number;
+  /** The Hub units it shares with the course it would replace. */
+  units: string[];
+  probability: number;
+}
+
+/**
+ * For a course that counts only toward the BU Hub: other courses carrying the same Hub units
+ * that BU is likely to run in that term and whose prerequisites the plan already meets by then.
+ * Courses carrying every unit come first, then the likeliest to run.
+ */
+export function hubAlternatives(data: EngineData, req: StudentRequest & { plan: Plan; code: string; strm: Strm; limit?: number }): { units: string[]; alternatives: HubAlternative[] } {
+  const s = check(req);
+  if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
+  if (typeof req.code !== "string" || typeof req.strm !== "string") throw new RequestError("code and strm are required");
+  const { student, built } = studentOf(data, s);
+  const pool = buildPool(student.history, req.plan, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm });
+  const a = audit({ catalog: data.catalog, sets: student.programs, pool, accelerated: built.accelerated, options: { totalCredits: built.totalCredits } });
+  const layerOf = new Map(student.programs.map((x) => [x.id, x.layer]));
+  const mine = a.assignments.filter((x) => x.code === req.code && layerOf.get(x.setId) !== "university");
+  const none = { units: [], alternatives: [] };
+  if (!mine.length || mine.some((x) => layerOf.get(x.setId) !== "hub")) return none;
+  // the Hub units the course counts toward, read from the rule nodes it fills
+  const units = new Set<string>();
+  const hubUnitsUnder = (n: RuleNode | undefined) => {
+    if (!n) return;
+    if (n.type === "pattern" && n.filter.hub) units.add(n.filter.hub);
+    if ("children" in n && Array.isArray(n.children)) n.children.forEach(hubUnitsUnder);
+  };
+  for (const x of mine) {
+    let n: RuleNode | undefined = student.programs.find((p) => p.id === x.setId)?.tree;
+    for (const i of x.path.split(".").slice(1).map(Number)) n = n && "children" in n && Array.isArray(n.children) ? n.children[i] : undefined;
+    hubUnitsUnder(n);
+  }
+  const own = data.catalog.get(req.code)?.hubUnits ?? [];
+  const want = [...units].filter((u) => own.includes(u));
+  if (!want.length) return none;
+  const taken = new Set([...student.history.map((h) => h.code), ...req.plan.terms.flatMap((t) => t.items.map((i) => i.code).filter((c): c is string => !!c))]);
+  const before = pool.filter((p) => !p.strm || p.strm < req.strm);
+  const done = new Set(before.map((p) => p.code));
+  const creditsEarned = before.reduce((n, p) => n + p.credits, 0);
+  const ids = student.programs.map((p) => p.id);
+  const inSchool = (prefix: string) => ids.some((id) => id.startsWith(prefix));
+  // courses open to this student: program-only prefixes (Core, Kilachand, CGS, MET, Questrom, ROTC) need that program
+  const closed = (code: string) =>
+    /^(CAS CC|OTP) /.test(code) || (/^KHC /.test(code) && !inSchool("khc")) || (/^CGS /.test(code) && !student.cgs) ||
+    (/^MET /.test(code) && !inSchool("met")) || (/^QST /.test(code) && !inSchool("questrom"));
+  // the level fits the year: 100–200 in year 1, up to 300 in year 2, anything below graduate level after
+  const ay = (t: Strm) => Number(t.slice(1, 3)) - (t.endsWith("8") ? 0 : 1);
+  const year = ay(req.strm) - ay(student.entryStrm) + 1;
+  const maxLevel = year <= 1 ? 200 : year === 2 ? 300 : 400;
+  const ownCredits = data.catalog.get(req.code)?.credits ?? 4;
+  const out: (HubAlternative & { shares: number; sections: number })[] = [];
+  for (const c of data.catalog.values()) {
+    if (taken.has(c.code) || c.abroadOnly || c.level > maxLevel || c.code === req.code || closed(c.code) || c.credits < ownCredits) continue;
+    if (c.crossListings.some((x) => taken.has(x))) continue;
+    const shared = want.filter((u) => c.hubUnits.includes(u));
+    if (!shared.length) continue;
+    const probability = data.offering(c.code, req.strm).probability;
+    if (probability < 0.5) continue;
+    if (!evalPrereq(c.prerequisites, { catalog: data.catalog, done, creditsEarned }).met) continue;
+    out.push({ code: c.code, title: c.title, credits: c.credits, units: shared, probability, shares: shared.length, sections: typicalSections(data)?.get(c.code) ?? 0 });
+  }
+  out.sort((x, y) => y.shares - x.shares || y.probability - x.probability || y.sections - x.sections || x.code.localeCompare(y.code));
+  return { units: want, alternatives: out.slice(0, Math.min(12, req.limit ?? 6)).map(({ shares: _s, sections: _n, ...r }) => r) };
 }
 
 export const MAX_OFFERING_LOOKUPS = 2000;

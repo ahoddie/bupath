@@ -24,6 +24,7 @@ export const runCreditCheck = withData(svc.runCreditCheck);
 export const runPlan = withData(svc.runPlan);
 export const checkPlan = withData(svc.checkPlan);
 export const lookupOfferings = withData(svc.lookupOfferings);
+export const hubAlternatives = withData(svc.hubAlternatives);
 
 /** Where the data came from and how long loading took. */
 export async function engineStatus() {

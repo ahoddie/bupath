@@ -11,7 +11,34 @@ let version = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let failed: string | null = null;
 
-function notify() { version++; listeners.forEach((l) => l()); }
+// details are kept in this browser for a week, so a reload paints titles before any request
+const SAVED = "bupath-courses-v1";
+const WEEK = 7 * 24 * 3600 * 1000;
+if (typeof window !== "undefined") {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED) ?? "null") as { at: number; courses: CourseInfo[]; unknown?: string[] } | null;
+    if (saved && Date.now() - saved.at < WEEK) {
+      for (const c of saved.courses) known.set(c.code, c);
+      for (const c of saved.unknown ?? []) known.set(c, null);
+    }
+  } catch { /* nothing saved yet */ }
+}
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+function save() {
+  saveTimer = null;
+  try {
+    const courses = [...known.values()].filter((c): c is CourseInfo => !!c).slice(-3000);
+    const prev = JSON.parse(localStorage.getItem(SAVED) ?? "null") as { at: number } | null;
+    const unknown = [...known].filter(([, c]) => c === null).map(([code]) => code).slice(-500);
+    localStorage.setItem(SAVED, JSON.stringify({ at: prev && Date.now() - prev.at < WEEK ? prev.at : Date.now(), courses, unknown }));
+  } catch { /* storage full or unavailable: the memory copy still works */ }
+}
+
+function notify() {
+  version++;
+  listeners.forEach((l) => l());
+  if (typeof window !== "undefined" && !saveTimer) saveTimer = setTimeout(save, 500);
+}
 
 function flush() {
   timer = null;

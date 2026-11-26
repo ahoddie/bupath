@@ -12,24 +12,10 @@
 import "server-only";
 import { courseSearchIndex, searchCourses } from "@/lib/engine/course-search";
 import { engineData, type EngineData } from "@/lib/engine/node/engine-data";
+import { courseInfo, type CourseInfo } from "@/lib/engine/course-info";
 import type { Course } from "@/lib/engine/types";
 
-export interface CourseInfo {
-  code: string;
-  title: string;
-  credits: number;
-  creditsMin?: number | null;
-  creditsMax?: number | null;
-  hubUnits: string[];
-  description?: string | null;
-  prerequisitesRaw?: string | null;
-  catalogYears: string[];
-  bulletinUrl?: string | null;
-  /** Search only: [start, end) ranges of the title the query matched. */
-  titleMatches?: [number, number][];
-  /** Search only: the code itself matched. */
-  codeMatch?: boolean;
-}
+export type { CourseInfo };
 
 export interface CourseSearchResponse {
   courses: CourseInfo[];
@@ -37,18 +23,7 @@ export interface CourseSearchResponse {
   catalogSource: string;
 }
 
-const info = (c: Course): CourseInfo => ({
-  code: c.code,
-  title: c.title,
-  credits: c.credits,
-  creditsMin: c.creditsMin,
-  creditsMax: c.creditsMax,
-  hubUnits: c.hubUnits,
-  description: c.description ?? null,
-  prerequisitesRaw: c.prerequisitesRaw ?? null,
-  catalogYears: c.catalogYears,
-  bulletinUrl: c.bulletinUrl ?? null,
-});
+const info = courseInfo;
 
 const searchIndex = (data: EngineData) =>
   courseSearchIndex(data.catalog, { currentCatalogYear: data.currentCatalogYear, history: data.history });

@@ -266,10 +266,12 @@ export function planDegree(input: PlannerInput): PlannerResult {
     return best;
   };
   // courses kept for students in a program: the Core Curriculum, Kilachand, CGS
+  // and Metropolitan College (evening and part-time courses) for its own students
   const inKhc = student.programs.some((p) => p.id.startsWith("khc"));
+  const inMet = student.programs.some((p) => p.id.startsWith("met-") || p.id === "school-met" || /^school-met\b/.test(p.id));
   const programOnly = (code: string) =>
     !historyCodes.has(code) && !prefs.mustTake.includes(code) && !lockedCodes.has(code) &&
-    (/^CAS CC /.test(code) || (/^KHC /.test(code) && !inKhc) || (/^CGS /.test(code) && !cgsCal));
+    (/^CAS CC /.test(code) || (/^KHC /.test(code) && !inKhc) || (/^CGS /.test(code) && !cgsCal) || (/^MET /.test(code) && !inMet));
   // between requisite options, a course that runs every term and in many sections (WR 120 over a one-section seminar)
   const avoidRank = (code: string) =>
     (programOnly(code) ? 50 : 0) + 1 - bestProb(code) + 0.5 / (1 + (input.typicalSections?.get(code) ?? 0));
@@ -874,9 +876,12 @@ export function planDegree(input: PlannerInput): PlannerResult {
     // swap: a term that meets every rule but is full; move out a course that has another good term
     for (const t of cands) {
       if (!fits(code, t, TIERS[1], group, false)) continue;
+      // an intro course may also take the place of an upper-level course with nothing waiting on it
+      const levelOf = (c: string) => parseCode(c)?.numeric ?? 0;
+      const introSwap = (c: string) => levelOf(code) < 200 && levelOf(c) >= 300 && !(height.get(c) ?? 0) && !coreqHolders(c).length;
       const movable = t.items
         .filter((i) => i.code && !i.locked && chosen.has(i.code) && !coreqOf(i.code).length &&
-          chosen.get(i.code)!.rank >= w.rank)
+          (chosen.get(i.code)!.rank >= w.rank || introSwap(i.code)))
         .sort((a, b) => (chosen.get(b.code!)!.rank - chosen.get(a.code!)!.rank) || a.code!.localeCompare(b.code!));
       for (const m of movable) {
         const mc = m.code!;
@@ -1004,6 +1009,73 @@ export function planDegree(input: PlannerInput): PlannerResult {
       const it = best.items[best.items.length - 1];
       it.reason = describe(code, best, offering(code, best.strm));
     }
+
+  // intro courses early: a 100-level course left in year 3 or later trades places with an upper-level
+  // course in an earlier year when both still meet their prerequisites, timing and offering odds there
+  {
+    const level = (c: string) => parseCode(c)?.numeric ?? 0;
+    const okIn = (c: string, t: TermSlot) =>
+      prereqOk(c, t.strm) && coreqOk(c, t) && timingOk(c, t, false) && offering(c, t.strm).probability >= threshold;
+    const late = [...placedAt].filter(([c, strm]) => level(c) >= 100 && level(c) < 200 && yearOf(strm) >= 3 && !lockedCodes.has(c) && !coreCodes.has(c)).sort((a, b) => b[1].localeCompare(a[1]));
+    for (const [x] of late) {
+      const xs = placedAt.get(x)!;
+      const xt = termOf(xs)!;
+      if ((xt.kind !== "regular" && xt.kind !== "extra") || chosen.get(x)?.graduate) continue;
+      if (dependents(x).some((d) => placedAt.has(d)) || coreqOf(x).length || coreqHolders(x).length) continue;
+      let done = false;
+      for (const t of terms.filter((u) => u.kind === "regular" && yearOf(u.strm) < yearOf(xs)).sort((a, b) => a.strm.localeCompare(b.strm))) {
+        if (done) break;
+        const ys = t.items
+          .filter((i) => i.code && !i.locked && chosen.has(i.code) && !chosen.get(i.code)!.graduate && level(i.code) >= 300 && !(height.get(i.code) ?? 0) && !coreqOf(i.code).length && !coreqHolders(i.code).length && !coreCodes.has(i.code))
+          .sort((a, b) => level(b.code!) - level(a.code!));
+        for (const yi of ys) {
+          const y = yi.code!;
+          const xi = xt.items.find((i) => i.code === x)!;
+          removeFrom(x);
+          removeFrom(y);
+          if (hasRoom(t, [x]) && hasRoom(xt, [y]) && okIn(x, t) && okIn(y, xt) && !dependents(y).some((d) => placedAt.has(d) && !prereqOk(d, placedAt.get(d)!))) {
+            putIn(t, x, "", offering(x, t.strm).probability);
+            putIn(xt, y, "", offering(y, xt.strm).probability);
+            t.items[t.items.length - 1].reason = describe(x, t, offering(x, t.strm));
+            xt.items[xt.items.length - 1].reason = describe(y, xt, offering(y, xt.strm));
+            done = true;
+            break;
+          }
+          t.items.push(yi);
+          placedAt.set(y, t.strm);
+          xt.items.push(xi);
+          placedAt.set(x, xs);
+        }
+      }
+    }
+  }
+
+  // repeats: a requirement that lists one repeatable course for several terms ("Production (2 terms)")
+  // takes a copy in each following regular term with room
+  {
+    const placedPool = (): Plan => ({ terms: allTerms().map((t) => ({ strm: t.strm, label: "", kind: t.kind, items: t.items.map((i) => ({ ...i })) })), flags: [], graduationStrm: null, targetGraduationStrm: target });
+    const a = audit({ catalog, sets: student.programs, pool: buildPool(student.history, placedPool(), catalog, { useAP: prefs.useAP, gradStartStrm: gradStart }), accelerated: student.accelerated });
+    for (const s of a.sets)
+      for (const o of s.open) {
+        if (o.unresolved || o.missingCourses <= 0) continue;
+        const c = [...placedAt.keys()].find((x) => catalog.get(x)?.repeatable && o.accepts(x));
+        if (!c) continue;
+        let need = o.missingCourses;
+        // later terms first; then earlier ones the prerequisites already allow
+        const first = placedAt.get(c)!;
+        const order = terms
+          .filter((u) => u.kind === "regular")
+          .sort((x, y) => (x.strm > first) !== (y.strm > first) ? (x.strm > first ? -1 : 1) : x.strm > first ? x.strm.localeCompare(y.strm) : y.strm.localeCompare(x.strm));
+        for (const t of order) {
+          if (need <= 0) break;
+          if (t.items.some((i) => i.code === c) || !hasRoom(t, [c])) continue;
+          if (t.strm < first && (!prereqOk(c, t.strm) || !timingOk(c, t, false))) continue;
+          const p = offering(c, t.strm).probability;
+          t.items.push({ code: c, credits: cr(c), for: [{ setId: s.setId, path: o.path }], probability: p, reason: `Taken again: ${o.label}.` });
+          need -= 1;
+        }
+      }
+  }
 
   // ------------------------------------------------------------ 3. fill
   const ugTerms = () => terms.slice().sort((a, b) => a.strm.localeCompare(b.strm));
