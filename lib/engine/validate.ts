@@ -214,7 +214,7 @@ export function validatePlan(input: ValidateInput): Issue[] {
         severity: prefs.load === "overload" ? "warning" : "error",
         courses: [],
         strm: t.strm,
-        reason: `${t.label} has ${credits} credits, past the ${BU_RULES.overloadLine}-credit line${prefs.load === "overload" ? " (overload allowed; extra tuition may apply)" : " and overload is off"}`,
+        reason: `${t.label} has ${credits} credits, past the ${BU_RULES.overloadLine}-credit line${prefs.load === "overload" ? " (overload allowed)" : " and overload is off"}`,
       });
   }
 
