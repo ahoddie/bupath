@@ -28,7 +28,10 @@ export type Setup = {
   entryStrm: Strm;
   years: Years;
   catalogYear: string;
+  /** The degree school. For a CGS student, the school they continue into after the two-year core. */
   college: string;
+  /** Starts at the College of General Studies. Optional in stored setups from before it existed. */
+  cgs?: boolean;
   majors: string[];
   minors: string[];
   special: string[];
@@ -137,7 +140,7 @@ export function toStudent(s: Setup): StudentInput {
     },
     leaves: s.gap?.on ? [...s.gap.terms].sort() : [],
     selection: {
-      catalogYear: s.catalogYear, college: s.college,
+      catalogYear: s.catalogYear, college: s.college, ...(s.cgs ? { cgs: true } : {}),
       majors: s.majors.map((programId, i) => (i ? { programId, mode: "double_major" as const } : { programId })),
       minors: s.minors, special: s.special,
     },

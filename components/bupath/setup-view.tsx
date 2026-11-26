@@ -298,7 +298,13 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const list = progs.data?.programs ?? [];
   const byId = (id: string) => list.find((p) => p.id === id);
 
-  const colleges = [...new Set(list.filter((p) => MAJOR_KINDS.includes(p.kind)).map((p) => p.school))].sort((a, b) => schoolName(a).localeCompare(schoolName(b)));
+  const colleges = [...new Set(list.filter((p) => MAJOR_KINDS.includes(p.kind)).map((p) => p.school))].filter((c) => c !== "cgs").sort((a, b) => schoolName(a).localeCompare(schoolName(b)));
+  const CGS = schoolName("cgs");
+  const startOptions = [...colleges.map(schoolName), CGS].sort((a, b) => a.localeCompare(b));
+  const pickStart = (v: string) =>
+    v === CGS
+      ? update({ cgs: true, college: setup.cgs ? setup.college : "cas", majors: [], special: [] })
+      : update({ cgs: false, college: colleges.find((c) => schoolName(c) === v) ?? setup.college, majors: [], special: [] });
   const years = [...new Set(list.flatMap((p) => p.catalogYears))].sort().reverse();
   /* the Bulletin BUPath has closest to the entry year, when the entry year's own is not loaded */
   useEffect(() => {
@@ -346,7 +352,8 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
           onChange={(v) => { const s = entryOptions(now).find((x) => termLabel(x) === v)!; update({ entryStrm: s, catalogYear: years.includes(catalogYearFor(s)) ? catalogYearFor(s) : setup.catalogYear, abroad: { ...setup.abroad, strm: "" } }); }} />
         <Listbox label="Graduation" value={finishes.find((f) => f.y === setup.years)!.label} options={finishes.map((f) => f.label)} onChange={(v) => update({ years: finishes.find((f) => f.label === v)!.y })} />
         <Listbox label="Bulletin year" value={setup.catalogYear} options={years.length ? years : [setup.catalogYear]} onChange={(v) => update({ catalogYear: v })} />
-        <Listbox label="School or college" value={schoolName(setup.college)} options={colleges.map(schoolName)} onChange={(v) => update({ college: colleges.find((c) => schoolName(c) === v) ?? setup.college, majors: [], special: [] })} />
+        <Listbox label="School or college" value={setup.cgs ? CGS : schoolName(setup.college)} options={startOptions} onChange={pickStart} />
+        {setup.cgs && <Listbox label="Continuing into" value={schoolName(setup.college)} options={colleges.map(schoolName)} onChange={(v) => update({ college: colleges.find((c) => schoolName(c) === v) ?? setup.college, majors: [], special: [] })} />}
       </div>
       <div className="stack form-more">
         <div>
@@ -470,7 +477,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
     ["Programs", <span className="row" style={{ gap: 6 }} key="p">{chips(setup.majors, "Major")}{chips(setup.minors, "Minor")}</span>, 1],
     ["Terms", `${termLabel(setup.entryStrm)} to ${finishLabel(finishStrm(setup))} · ${setup.years} years`, 1],
     ["Bulletin year", setup.catalogYear, 1],
-    ["School or college", schoolName(setup.college), 1],
+    ["School or college", setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college), 1],
     ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
     ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{termLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
     ...(setup.summer ? [["Summer classes", "Summers open for courses", 1] as [string, React.ReactNode, number]] : []),
