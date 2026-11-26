@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProgramFile } from "../adapters";
 import { DEFAULT_DATA_DIR, loadRequirementLibrary } from "../node/load-bupath-data";
-import { buildRequirements, fieldOf, type LayerSetFile, type ProgramSelection, type RequirementLibrary } from "../requirements";
+import { buildRequirements, degreeTotalOf, fieldOf, type LayerSetFile, type ProgramSelection, type RequirementLibrary } from "../requirements";
 import type { RuleNode } from "../types";
 
 const c = (course: string): RuleNode => ({ type: "course", course });
@@ -184,6 +184,21 @@ describe("buildRequirements", () => {
 });
 
 const realDir = join(DEFAULT_DATA_DIR, "catalog");
+describe("degreeTotalOf", () => {
+  const any = (f: Record<string, unknown> = {}): RuleNode => ({ type: "pattern", filter: { any_course: true, ...f } }) as RuleNode;
+  it("reads a degree total over any course, sized courses, a small-course cap or major courses", () => {
+    expect(degreeTotalOf({ type: "credits_from", credits: 128, children: [any()] } as RuleNode)).toBe(128);
+    expect(
+      degreeTotalOf({ type: "credits_from", credits: 128, children: [{ type: "max_from", children: [any({ max_course_credits: 1 })] }, any({ min_course_credits: 2 })] } as RuleNode),
+    ).toBe(128);
+    expect(degreeTotalOf({ type: "credits_from", credits: 131, children: [{ type: "pattern", filter: { program_kind: "major" } }] } as unknown as RuleNode)).toBe(131);
+  });
+  it("leaves blocks of coursework alone", () => {
+    expect(degreeTotalOf({ type: "credits_from", credits: 128, children: [{ type: "pattern", filter: { dept: "CM" } }] } as RuleNode)).toBeNull();
+    expect(degreeTotalOf({ type: "credits_from", credits: 16, children: [any()] } as RuleNode)).toBeNull();
+  });
+});
+
 describe.skipIf(!existsSync(realDir))("buildRequirements on the scraped catalog", () => {
   it("builds every major with the HUB, its college and the university layer", () => {
     const real = loadRequirementLibrary();
@@ -194,6 +209,19 @@ describe.skipIf(!existsSync(realDir))("buildRequirements on the scraped catalog"
       const r = buildRequirements({ catalogYear: "2026-2027", college: p.school_id, majors: [{ programId: id }], minors: [] }, real);
       expect(r.sets.map((s) => s.layer)).toEqual(["major", "college", "hub", "university"]);
       expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);
+    }
+  });
+
+  it("reads each college's restated degree total as the total, not as coursework of its own", () => {
+    const real = loadRequirementLibrary();
+    const holds128 = (n: RuleNode): boolean =>
+      (n.type === "credits_from" && (n.credits ?? 0) >= 96) || ("children" in n && Array.isArray(n.children) && n.children.some(holds128));
+    for (const [college, major, total] of [["com", "com-bs-media-science", 128], ["cas", "cas-ba-economics", 128], ["eng", null, 131]] as const) {
+      const id = major ?? real.programs.find((p) => p.school_id === college && p.kind === "major")!.program_id;
+      const r = buildRequirements({ catalogYear: "2026-2027", college, majors: [{ programId: id }], minors: [] }, real);
+      const set = r.sets.find((s) => s.layer === "college")!;
+      expect(holds128(set.tree)).toBe(false);
+      expect(r.totalCredits).toBe(total);
     }
   });
 });

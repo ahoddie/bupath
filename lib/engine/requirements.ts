@@ -167,7 +167,30 @@ const isAnyCourse = (n: RuleNode) => {
   return Object.values(rest).every((v) => v == null);
 };
 
+/** Filter keys that only narrow a degree total by course size or school, not by subject. */
+const TOTAL_KEYS = new Set(["any_course", "min_course_credits", "max_course_credits", "exclude_schools"]);
+/** A child of a degree-total node: any course (perhaps sized), a cap over such courses, or "courses in the degree program". */
+const isTotalChild = (n: RuleNode): boolean => {
+  if (n.type === "max_from") return n.children.length > 0 && n.children.every(isTotalChild);
+  if (n.type !== "pattern") return false;
+  const f = n.filter as Record<string, unknown>;
+  const keys = Object.keys(f).filter((k) => f[k] != null);
+  if (f.any_course) return keys.every((k) => TOTAL_KEYS.has(k));
+  return keys.length === 1 && keys[0] === "program_kind";
+};
+/** Smallest unit count read as a whole-degree total rather than a block of coursework. */
+const DEGREE_TOTAL_MIN = 96;
+/** The units of a degree-total node ("a minimum of 128 term units", ENG's "131 to 135 units"), else null. */
+export const degreeTotalOf = (n: RuleNode): number | null =>
+  n.type === "credits_from" && (n.credits ?? 0) >= DEGREE_TOTAL_MIN && n.children.length > 0 && n.children.every(isTotalChild) ? n.credits! : null;
+
+/** "Proper electives" and similar: free electives, which the planner adds toward the degree total anyway. */
+const FREE_ELECTIVES = /^\s*(have\s+)?(proper|free|general|open)\s+electives?\s*\.?\s*$/i;
+
 const isLayerRef = (n: RuleNode) =>
+  (n.type === "pattern" && !!n.filter.free_text && FREE_ELECTIVES.test(n.filter.free_text)) ||
+  // a whole-degree total: the audit counts it against every course, so it is no block of the college's own
+  degreeTotalOf(n) !== null ||
   (n.type === "pattern" && !!n.filter.free_text && LAYER_REFERENCE.test(n.filter.free_text)) ||
   // structured references to another set in the list ("completed all CGS course requirements", "University Policy")
   (n.type === "pattern" && ("program_id" in n.filter || "requirement_set" in n.filter)) ||
@@ -302,6 +325,10 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
 
   // ---- sets
   const sets: RequirementSet[] = [];
+  // the largest whole-degree total a layer states (ENG: 131); 128 unless a layer says more
+  let layerTotal = 0;
+  const totalIn = (n: RuleNode): number =>
+    Math.max(degreeTotalOf(n) ?? 0, ...("children" in n && Array.isArray(n.children) ? n.children.map(totalIn) : [0]));
   const add = (set: RequirementSet, catalogYear: string, reason: string) => {
     sets.push(set);
     sources.push({ setId: set.id, name: set.name, layer: set.layer, requestedYear: year, catalogYear, sourceUrl: set.sourceUrl, reason });
@@ -316,6 +343,7 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
   });
   const layerSet = (l: LayerSetFile, layer: RequirementSet["layer"]): RequirementSet | null => {
     let tree: RuleNode | null = l.rule_tree;
+    if (tree) layerTotal = Math.max(layerTotal, totalIn(tree));
     if (tree) tree = stripReferences(tree, isLayerRef);
     if (tree) tree = dropNotApplicable(tree, college);
     return {
@@ -367,7 +395,7 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
     if (cgs && sets.length > before) cgs.schoolSetId = sets[sets.length - 1].id;
   }
 
-  let totalCredits = BU_RULES.totalCredits;
+  let totalCredits = Math.max(BU_RULES.totalCredits, layerTotal);
   const otherSchools = new Set<string>();
   for (const m of majors.slice(1)) {
     const school = schoolKey(m.file.school_id);

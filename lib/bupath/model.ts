@@ -170,7 +170,7 @@ export type PlanState = {
 
 /** Changes whenever the plan is edited or the student's setup changes. */
 /** Bumped when the engine's checks change, so stored plans are checked again. */
-const CHECK_VERSION = 2;
+const CHECK_VERSION = 3;
 export const checkKey = (p: Pick<PlanState, "rev">, student: StudentInput) => `v${CHECK_VERSION}|${p.rev}|${JSON.stringify(student)}`;
 
 const withIds = (items: PlanItem[]): UiItem[] => items.map((it) => ({ ...it, id: newId("p") }));
