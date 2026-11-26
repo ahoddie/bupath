@@ -1,0 +1,279 @@
+/**
+ * Rule-tree helpers shared by the audit, the planner and the validator:
+ * course matching, pattern filters, and plain boolean evaluation of
+ * prerequisite and corequisite trees.
+ */
+import type { Catalog, Course, PatternFilter, RuleNode } from "./types";
+import { BU_RULES } from "./types";
+
+export interface ParsedCode {
+  school: string;
+  dept: string;
+  number: string;
+  numeric: number;
+}
+
+export function parseCode(code: string): ParsedCode | null {
+  const m = /^([A-Z]{2,4})\s+([A-Z]{2})\s+(\d{3})([A-Z]?)$/.exec(code.trim());
+  if (!m) return null;
+  return { school: m[1], dept: m[2], number: m[3] + m[4], numeric: Number(m[3]) };
+}
+
+/** Credits for a course, falling back to the standard 4 when the catalog does not know it. */
+export function creditsOf(code: string, catalog: Catalog, override?: number): number {
+  if (override != null) return override;
+  return catalog.get(code)?.credits ?? BU_RULES.creditsPerCourse;
+}
+
+/** True when `taken` counts as `wanted`: same code, or cross-listed either way. */
+export function sameCourse(wanted: string, taken: string, catalog: Catalog): boolean {
+  if (wanted === taken) return true;
+  const a = catalog.get(wanted);
+  if (a?.crossListings.includes(taken)) return true;
+  const b = catalog.get(taken);
+  return !!b?.crossListings.includes(wanted);
+}
+
+/** True when the filter cannot be evaluated by the engine (free text from an unparsed Bulletin line). */
+export function isUnresolvedFilter(f: PatternFilter): boolean {
+  return f.free_text != null && f.free_text !== "";
+}
+
+/** Does the course match the pattern filter? Unresolved (free-text) filters match nothing. */
+export function matchesFilter(code: string, f: PatternFilter, catalog: Catalog): boolean {
+  if (isUnresolvedFilter(f)) return false;
+  const p = parseCode(code);
+  if (!p) return false;
+  const c: Course | undefined = catalog.get(code);
+  if (f.exclude?.some((x) => sameCourse(x, code, catalog))) return false;
+  if (f.school && f.school !== p.school) return false;
+  if (f.dept && f.dept !== p.dept) return false;
+  if (f.depts && !f.depts.includes(p.dept)) return false;
+  if (f.min_number != null && p.numeric < f.min_number) return false;
+  if (f.max_number != null && p.numeric > f.max_number) return false;
+  if (f.hub && !(c?.hubUnits ?? []).includes(f.hub)) return false;
+  if (f.attribute) {
+    const [type, value] = f.attribute.split(":");
+    const attrs = c?.attributes ?? [];
+    const ok = attrs.some(
+      (a) => a.type === type && (value === undefined || String(a.value).toLowerCase() === value.toLowerCase()),
+    );
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/** Plain-language description of a filter, for reasons. */
+export function describeFilter(f: PatternFilter): string {
+  if (isUnresolvedFilter(f)) return f.free_text!;
+  const parts: string[] = [];
+  const dept = f.dept ?? (f.depts ? f.depts.join("/") : "");
+  if (f.school || dept) parts.push(`${f.school ?? ""} ${dept}`.trim());
+  if (f.min_number != null && f.max_number != null) parts.push(`numbered ${f.min_number}–${f.max_number}`);
+  else if (f.min_number != null) parts.push(`at the ${f.min_number} level or above`);
+  else if (f.max_number != null) parts.push(`numbered up to ${f.max_number}`);
+  if (f.hub) parts.push(`carrying HUB ${f.hub}`);
+  if (f.attribute) parts.push(`with attribute ${f.attribute}`);
+  if (f.exclude?.length) parts.push(`except ${f.exclude.join(", ")}`);
+  return parts.length ? `any course ${parts.join(", ")}` : "any course";
+}
+
+/** Short name for a node, for reasons. */
+export function nodeName(node: RuleNode): string {
+  if (node.label) return node.label;
+  switch (node.type) {
+    case "course":
+      return node.course;
+    case "pattern":
+      return describeFilter(node.filter);
+    case "credits_from":
+      return `${node.credits} credits`;
+    case "n_of":
+      return `${node.n ?? node.children.length} of ${node.children.length}`;
+    case "one_of":
+      return `one of ${node.children.length}`;
+    case "max_from":
+      return `at most ${node.max}`;
+    case "condition":
+      return `${node.condition}${node.value != null ? `: ${String(node.value)}` : ""}`;
+    default:
+      return node.type;
+  }
+}
+
+export function childrenOf(node: RuleNode): RuleNode[] {
+  return "children" in node && Array.isArray(node.children) ? node.children : [];
+}
+
+/** Every course code named anywhere in a tree. */
+export function coursesNamed(node: RuleNode | null | undefined, out = new Set<string>()): Set<string> {
+  if (!node) return out;
+  if (node.type === "course") out.add(node.course);
+  for (const ch of childrenOf(node)) coursesNamed(ch, out);
+  return out;
+}
+
+// ---------------------------------------------------------------- boolean evaluation
+
+/** Class standing by credits earned (BU: sophomore 32, junior 64, senior 96). */
+export function standingFromCredits(credits: number): "freshman" | "sophomore" | "junior" | "senior" {
+  if (credits >= 96) return "senior";
+  if (credits >= 64) return "junior";
+  if (credits >= 32) return "sophomore";
+  return "freshman";
+}
+
+const STANDING_RANK = { freshman: 0, sophomore: 1, junior: 2, senior: 3 } as const;
+
+export interface PrereqContext {
+  catalog: Catalog;
+  /** Courses that count as done before the term in question. */
+  done: ReadonlySet<string>;
+  /** Credits earned before the term, for standing conditions. */
+  creditsEarned: number;
+}
+
+export interface PrereqResult {
+  met: boolean;
+  /** Conditions the engine cannot check (consent, placement, unparsed text): assumed met and listed here. */
+  assumed: string[];
+  /** Plain-language list of what is missing. */
+  missing: string[];
+}
+
+function standingWanted(value: unknown): keyof typeof STANDING_RANK | null {
+  const s = String(value ?? "").toLowerCase();
+  for (const k of ["senior", "junior", "sophomore", "freshman"] as const) if (s.includes(k)) return k;
+  return null;
+}
+
+/** Evaluate a prerequisite or corequisite tree against a set of finished courses. */
+export function evalPrereq(node: RuleNode | null | undefined, ctx: PrereqContext): PrereqResult {
+  if (!node) return { met: true, assumed: [], missing: [] };
+  const has = (code: string) => {
+    if (ctx.done.has(code)) return true;
+    for (const d of ctx.done) if (sameCourse(code, d, ctx.catalog)) return true;
+    return false;
+  };
+  const go = (n: RuleNode): PrereqResult => {
+    switch (n.type) {
+      case "course":
+        return has(n.course) ? ok() : fail(n.course);
+      case "condition": {
+        if (n.condition === "standing") {
+          const want = standingWanted(n.value);
+          if (want) {
+            const have = standingFromCredits(ctx.creditsEarned);
+            return STANDING_RANK[have] >= STANDING_RANK[want] ? ok() : fail(`${want} standing`);
+          }
+        }
+        return { met: true, assumed: [nodeName(n)], missing: [] };
+      }
+      case "pattern": {
+        if (isUnresolvedFilter(n.filter)) return { met: true, assumed: [n.filter.free_text!], missing: [] };
+        const matches = [...ctx.done].filter((d) => matchesFilter(d, n.filter, ctx.catalog));
+        if (n.credits != null) {
+          const cr = matches.reduce((s, d) => s + creditsOf(d, ctx.catalog), 0);
+          return cr >= n.credits ? ok() : fail(`${n.credits} credits of ${describeFilter(n.filter)}`);
+        }
+        return matches.length >= (n.count ?? 1) ? ok() : fail(describeFilter(n.filter));
+      }
+      case "all_of":
+      case "exclusion":
+      case "max_from": {
+        if (n.type !== "all_of") return ok();
+        return combine(n.children.map(go), n.children.length);
+      }
+      case "one_of":
+        return combine(n.children.map(go), Math.min(1, n.children.length));
+      case "n_of":
+        return combine(n.children.map(go), n.n ?? n.children.length);
+      case "credits_from": {
+        const named = [...coursesNamed(n)];
+        const cr = [...ctx.done]
+          .filter((d) => named.some((c) => sameCourse(c, d, ctx.catalog)) || n.children.some((ch) => ch.type === "pattern" && matchesFilter(d, ch.filter, ctx.catalog)))
+          .reduce((s, d) => s + creditsOf(d, ctx.catalog), 0);
+        return cr >= n.credits ? ok() : fail(`${n.credits} credits from ${nodeName(n)}`);
+      }
+    }
+  };
+  return go(node);
+}
+
+function ok(): PrereqResult {
+  return { met: true, assumed: [], missing: [] };
+}
+function fail(what: string): PrereqResult {
+  return { met: false, assumed: [], missing: [what] };
+}
+function combine(results: PrereqResult[], need: number): PrereqResult {
+  const met = results.filter((r) => r.met);
+  const assumed = met.flatMap((r) => r.assumed);
+  if (met.length >= need) return { met: true, assumed, missing: [] };
+  const missing = results.filter((r) => !r.met).flatMap((r) => r.missing);
+  return {
+    met: false,
+    assumed,
+    missing: need === 1 && results.length > 1 ? [`one of: ${missing.join(" / ")}`] : missing,
+  };
+}
+
+/**
+ * The smallest list of courses to add so the tree is met, chosen deterministically:
+ * for a choice, the option needing the fewest new courses, ties broken by the
+ * `rank` function (lower is better) and then by code. Returns null when no list of
+ * named courses can meet it (an unresolved pattern, say); conditions are ignored.
+ */
+export function coursesToMeet(
+  node: RuleNode | null | undefined,
+  ctx: PrereqContext,
+  rank: (code: string) => number = () => 0,
+): string[] | null {
+  if (!node) return [];
+  if (evalPrereq(node, ctx).met) return [];
+  const cost = (list: string[]) => list.length * 1e6 + list.reduce((s, c) => s + rank(c), 0);
+  const pickBest = (options: (string[] | null)[], need: number): string[] | null => {
+    const valid = options.filter((o): o is string[] => o !== null);
+    if (valid.length < need) return null;
+    const sorted = [...valid].sort((a, b) => cost(a) - cost(b) || a.join().localeCompare(b.join()));
+    return uniq(sorted.slice(0, need).flat());
+  };
+  const go = (n: RuleNode): string[] | null => {
+    if (evalPrereq(n, ctx).met) return [];
+    switch (n.type) {
+      case "course":
+        return [n.course];
+      case "condition":
+        return [];
+      case "pattern":
+        return null;
+      case "all_of": {
+        const parts = n.children.map(go);
+        return parts.some((p) => p === null) ? null : uniq((parts as string[][]).flat());
+      }
+      case "one_of":
+        return pickBest(n.children.map(go), 1);
+      case "n_of":
+        return pickBest(n.children.map(go), n.n ?? n.children.length);
+      case "credits_from": {
+        const named = [...coursesNamed(n)].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+        const out: string[] = [];
+        let cr = [...ctx.done].filter((d) => named.includes(d)).reduce((s, d) => s + creditsOf(d, ctx.catalog), 0);
+        for (const c of named) {
+          if (cr >= n.credits) break;
+          if (ctx.done.has(c)) continue;
+          out.push(c);
+          cr += creditsOf(c, ctx.catalog);
+        }
+        return cr >= n.credits ? out : null;
+      }
+      default:
+        return [];
+    }
+  };
+  return go(node);
+}
+
+function uniq(xs: string[]): string[] {
+  return [...new Set(xs)];
+}

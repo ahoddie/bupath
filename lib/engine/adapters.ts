@@ -1,0 +1,200 @@
+/**
+ * Pure converters from the catalog scrape's rows (bupath-data `data/` JSON and
+ * the Supabase tables in its migration) to engine types. No file or network
+ * access here; `node/load-bupath-data.ts` reads the files.
+ */
+import { parseStrm } from "./terms";
+import type {
+  AbroadProgram,
+  Course,
+  LayerKind,
+  ObservedTerm,
+  OfferingHistory,
+  OfferingRecord,
+  PolicyKind,
+  ProgramPolicy,
+  RequirementSet,
+  RuleNode,
+} from "./types";
+import { BU_RULES } from "./types";
+
+/** A course row as in `courses` / `data/catalog/courses_all.json`. */
+export interface CourseRow {
+  code: string;
+  school_prefix: string;
+  dept: string;
+  number: string;
+  level: number;
+  title: string;
+  credits: number | null;
+  credits_min?: number | null;
+  credits_max?: number | null;
+  prerequisites?: RuleNode | null;
+  prerequisites_parse?: string;
+  prerequisites_raw?: string | null;
+  corequisites?: RuleNode | null;
+  cross_listings?: string[];
+  hub_units?: string[];
+  attributes?: { type: string; value: unknown }[];
+  catalog_years?: string[];
+  bulletin_url?: string | null;
+}
+
+export function courseFromRow(r: CourseRow): Course {
+  const attributes = r.attributes ?? [];
+  return {
+    code: r.code,
+    schoolPrefix: r.school_prefix,
+    dept: r.dept,
+    number: r.number,
+    level: r.level,
+    title: r.title,
+    credits: r.credits ?? r.credits_min ?? BU_RULES.creditsPerCourse,
+    creditsMin: r.credits_min ?? null,
+    creditsMax: r.credits_max ?? null,
+    prerequisites: r.prerequisites ?? null,
+    prerequisitesParse: (r.prerequisites_parse as Course["prerequisitesParse"]) ?? "none",
+    prerequisitesRaw: r.prerequisites_raw ?? null,
+    corequisites: r.corequisites ?? null,
+    crossListings: r.cross_listings ?? [],
+    hubUnits: r.hub_units ?? [],
+    attributes,
+    catalogYears: r.catalog_years ?? [],
+    repeatable: attributes.some((a) => a.type === "repeatable" && a.value !== false),
+    bulletinUrl: r.bulletin_url ?? null,
+  };
+}
+
+/** A schedule row as in `sections` / `data/schedule/<strm>.json` (only the fields the engine reads). */
+export interface SectionRow {
+  strm: string;
+  course_code: string;
+  section: string;
+  class_capacity?: number | null;
+  enrollment_total?: number | null;
+  enrollment_status?: string | null;
+}
+
+/** A row of `terms` / `data/schedule/terms.json`. */
+export interface TermRow {
+  strm: string;
+  label?: string;
+  season?: string;
+  year?: number;
+  complete?: boolean;
+  sections_captured?: number;
+}
+
+/**
+ * Offering history from section rows. A course ran in a term when it has at
+ * least one section that is not cancelled and does not have a zero cap.
+ */
+export function offeringHistoryFromSections(
+  sections: SectionRow[],
+  terms: TermRow[],
+  currentCatalogYear: string,
+): OfferingHistory {
+  const observed: ObservedTerm[] = terms
+    .map((t) => ({ ...parseStrm(t.strm), complete: t.complete ?? (t.sections_captured ?? 1) > 0 }))
+    .sort((a, b) => a.strm.localeCompare(b.strm));
+  const agg = new Map<string, OfferingRecord>();
+  for (const s of sections) {
+    if (s.enrollment_status && /cancel/i.test(s.enrollment_status)) continue;
+    if (s.class_capacity === 0) continue;
+    const k = `${s.course_code}|${s.strm}`;
+    const r = agg.get(k) ?? { course: s.course_code, strm: s.strm, sectionCount: 0, totalCapacity: 0, totalEnrollment: 0 };
+    r.sectionCount += 1;
+    r.totalCapacity = (r.totalCapacity ?? 0) + (s.class_capacity ?? 0);
+    r.totalEnrollment = (r.totalEnrollment ?? 0) + (s.enrollment_total ?? 0);
+    agg.set(k, r);
+  }
+  const byCourse = new Map<string, OfferingRecord[]>();
+  for (const r of [...agg.values()].sort((a, b) => a.course.localeCompare(b.course) || a.strm.localeCompare(b.strm))) {
+    byCourse.set(r.course, [...(byCourse.get(r.course) ?? []), r]);
+  }
+  return { terms: observed, byCourse, currentCatalogYear };
+}
+
+/** A program record as in `data/catalog/<year>/programs/<id>.json`. */
+export interface ProgramFile {
+  program_id: string;
+  school_id: string;
+  name: string;
+  kind: string;
+  degree?: string | null;
+  catalog_year: string;
+  bulletin_url?: string | null;
+  requirement_status?: string;
+  rule_tree: RuleNode | null;
+  policies?: { kind: string; text: string; value?: Record<string, unknown> }[];
+}
+
+export function layerForProgramKind(kind: string): LayerKind {
+  switch (kind) {
+    case "major":
+    case "concentration":
+    case "specialization":
+      return "major";
+    case "minor":
+      return "minor";
+    default:
+      return "special";
+  }
+}
+
+export function policiesFrom(rows: ProgramFile["policies"], sourceUrl?: string | null): ProgramPolicy[] {
+  return (rows ?? []).map((p) => ({ kind: p.kind as PolicyKind, text: p.text, value: p.value ?? {}, sourceUrl: sourceUrl ?? undefined }));
+}
+
+export function requirementSetFromProgram(p: ProgramFile): RequirementSet | null {
+  if (!p.rule_tree) return null;
+  return {
+    id: `${p.program_id}@${p.catalog_year}`,
+    layer: layerForProgramKind(p.kind),
+    name: p.name,
+    tree: p.rule_tree,
+    policies: policiesFrom(p.policies, p.bulletin_url),
+    sourceUrl: p.bulletin_url ?? undefined,
+  };
+}
+
+/** A `requirement_sets` row with its root rule tree. */
+export interface RequirementSetRow {
+  id: string;
+  owner_type: "university" | "hub" | "school" | "program";
+  owner_id: string;
+  name: string;
+  source_url: string;
+  tree: RuleNode;
+  policies?: ProgramFile["policies"];
+  program_kind?: string;
+}
+
+export function requirementSetFromRow(r: RequirementSetRow): RequirementSet {
+  const layer: LayerKind =
+    r.owner_type === "university" ? "university" : r.owner_type === "hub" ? "hub" : r.owner_type === "school" ? "college" : layerForProgramKind(r.program_kind ?? "major");
+  return { id: r.id, layer, name: r.name, tree: r.tree, policies: policiesFrom(r.policies, r.source_url), sourceUrl: r.source_url };
+}
+
+/** An abroad program as in `data/catalog/abroad_programs.json`. */
+export interface AbroadRow {
+  id: string;
+  name: string;
+  terms?: string[];
+  credits_min?: number | null;
+  credits_max?: number | null;
+  bu_courses_listed?: string[];
+  hub_offered_raw?: string[];
+}
+
+export function abroadProgramFromRow(r: AbroadRow): AbroadProgram {
+  return {
+    id: r.id,
+    name: r.name,
+    terms: (r.terms ?? []).map((t) => t.toLowerCase()),
+    creditsMin: r.credits_min ?? null,
+    creditsMax: r.credits_max ?? null,
+    offeredCourses: r.bu_courses_listed ?? [],
+    hubOffered: r.hub_offered_raw ?? [],
+  };
+}
