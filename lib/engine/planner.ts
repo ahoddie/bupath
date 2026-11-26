@@ -796,6 +796,12 @@ export function planDegree(input: PlannerInput): PlannerResult {
         }
         const pred = offering(mc, target2.strm);
         putIn(target2, mc, "", pred.probability);
+        // a swap leaves the moved course's chain where it is: no knock-on moves down a prerequisite sequence
+        if (dependents(mc).some((d) => placedAt.has(d) && !prereqOk(d, placedAt.get(d)!))) {
+          removeFrom(mc);
+          putIn(t, mc, m.reason, m.probability ?? 0);
+          continue;
+        }
         const it = target2.items[target2.items.length - 1];
         it.reason = describe(mc, target2, pred);
         finish(t);

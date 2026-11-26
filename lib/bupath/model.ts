@@ -179,9 +179,24 @@ const withIds = (items: PlanItem[]): UiItem[] => items.map((it) => ({ ...it, id:
 export function fromEngine(r: { requirements: RequirementsSummary; plan: Plan; audit: AuditResult; issues: Issue[] }, student: StudentInput): PlanState {
   return {
     terms: r.plan.terms.map((t) => ({ ...t, items: withIds(t.items) })),
-    rail: [], flags: r.plan.flags, targetGraduationStrm: r.plan.targetGraduationStrm, requirements: r.requirements,
+    rail: unfitted(r), flags: r.plan.flags, targetGraduationStrm: r.plan.targetGraduationStrm, requirements: r.requirements,
     rev: 0, issues: r.issues, audit: r.audit, checkedKey: checkKey({ rev: 0 }, student), builtAt: new Date().toISOString(),
   };
+}
+
+/** One open card per course a requirement still needs, waiting in "To place" for a term. */
+function unfitted(r: { audit: AuditResult; issues: Issue[] }): UiItem[] {
+  const slots = new Map(r.audit.sets.flatMap((s) => s.open.map((o) => [`${o.setId}|${o.path}`, o] as const)));
+  const out: UiItem[] = [];
+  for (const i of r.issues) {
+    if (i.code !== "REQUIREMENT_UNPLANNED" || !i.setId || i.path === undefined) continue;
+    const o = slots.get(`${i.setId}|${i.path}`);
+    if (!o || o.missingCourses <= 0) continue;
+    const each = Math.max(1, Math.round(o.missingCredits / o.missingCourses));
+    for (let n = 0; n < o.missingCourses; n++)
+      out.push({ id: newId("p"), code: null, placeholder: o.label, credits: each, for: [{ setId: o.setId, path: o.path }], reason: i.reason });
+  }
+  return out;
 }
 
 /** Last bachelor's term with anything in it. */
