@@ -273,11 +273,15 @@ export function PlanView() {
         <aside className="pv-rail" aria-label="Details">
           {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={() => setSel(null)} />
             : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={() => setSel(null)} />
-            : <Overview plan={plan} checking={check.state === "checking"} />}
-          <section className="term" data-term={RAIL}>
-            <div className="th"><h3>To place</h3><span className="tc">{plan.rail.length} {plan.rail.length === 1 ? "course" : "courses"}</span></div>
-            {rowsWithSlot(RAIL, plan.rail)}
-          </section>
+            : (
+              <>
+                <Overview plan={plan} checking={check.state === "checking"} />
+                <section className="term" data-term={RAIL}>
+                  <div className="th"><h3>To place</h3><span className="tc">{plan.rail.length} {plan.rail.length === 1 ? "course" : "courses"}</span></div>
+                  {rowsWithSlot(RAIL, plan.rail)}
+                </section>
+              </>
+            )}
         </aside>
       </div>
       {ghost && ghostItem && (

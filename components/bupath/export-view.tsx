@@ -1,10 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Download, EyeOff, Laptop } from "lucide-react";
-import { toggleDone, usePlan } from "../../lib/bupath/store";
+import { Download, EyeOff, Laptop } from "lucide-react";
+import { errorText } from "../../lib/bupath/api";
+import { useCourseInfo } from "../../lib/bupath/courses";
+import { plannedItems, type PlanState, type Setup } from "../../lib/bupath/model";
+import { useApp } from "../../lib/bupath/store";
 import { buildWorkbook, scheduleCsv, workbookBytes, type Cell, type Sheet } from "../../lib/bupath/workbook";
-import { Mark, SW } from "./ui";
+import { ErrorNote, Mark, SW } from "./ui";
 
 const COLS = "ABCDEFGHIJ";
 
@@ -16,19 +19,24 @@ function save(name: string, data: BlobPart, type: string) {
 }
 
 export function ExportView() {
-  const s = usePlan();
-  const sheets = useMemo(() => buildWorkbook(s), [s]);
+  const { plan, setup } = useApp() as { plan: PlanState; setup: Setup };
+  const codes = useMemo(() => [...new Set([...plannedItems(plan).map((x) => x.item.code), ...setup.history.map((e) => e.code)].filter((c): c is string => !!c))], [plan, setup]);
+  const info = useCourseInfo(codes);
+  const sheets = useMemo(() => buildWorkbook(setup, plan, info), [setup, plan, info]);
   const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
-  const [dropdowns, setDropdowns] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function exportFile() {
     setBusy(true);
+    setError(null);
     try {
       if (format === "csv") { save("bupath-schedule.csv", scheduleCsv(sheets), "text/csv"); return; }
       const ExcelJS = (await import("exceljs")).default;
-      const bytes = await workbookBytes(ExcelJS, sheets, { dropdowns });
+      const bytes = await workbookBytes(ExcelJS, sheets);
       save("bupath-plan.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    } catch (e) {
+      setError(errorText(e));
     } finally { setBusy(false); }
   }
 
@@ -57,12 +65,7 @@ export function ExportView() {
                   <span className="sm mu">{format === "xlsx" ? "Opens in Excel, Numbers and Google Sheets" : "Schedule sheet, values only"}</span>
                 </div>
               </div>
-              {format === "xlsx" && (
-                <div className="row">
-                  <button className="swt" role="switch" aria-checked={dropdowns} aria-labelledby="ddl" onClick={() => setDropdowns(!dropdowns)} />
-                  <span id="ddl">Add checkboxes to mark courses done in the spreadsheet</span>
-                </div>
-              )}
+              {error && <ErrorNote onRetry={exportFile}>{error}</ErrorNote>}
             </div>
             <div className="xd-f">
               <button className="btn s pri" onClick={exportFile} disabled={busy}><Download strokeWidth={SW} />{busy ? "Building…" : format === "xlsx" ? "Export workbook" : "Export CSV"}</button>
@@ -130,14 +133,6 @@ function Workbook({ sheets }: { sheets: Sheet[] }) {
 }
 
 function CellView({ cell }: { cell: Cell }) {
-  if (cell.k === "check") {
-    const v = !!cell.v;
-    return (
-      <button className="sck" role="checkbox" aria-checked={v} aria-label={`Done: ${cell.key}`} onClick={(e) => { e.stopPropagation(); toggleDone(cell.key!); }}>
-        <Check strokeWidth={2.5} />
-      </button>
-    );
-  }
   if (cell.k === "bar") return <div className="cbar"><i style={{ width: `${Math.min(100, Number(cell.v) * 100)}%` }} /></div>;
   if (cell.k === "status") return <span className="stc"><Mark s={cell.st!} small />{String(cell.v)}</span>;
   if (typeof cell.v === "boolean") return <>{String(cell.v).toUpperCase()}</>;

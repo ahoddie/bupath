@@ -1,128 +1,134 @@
 /* One model drives both the in-app preview and the .xlsx file, so they always match.
-   Formulas use only functions that Excel, Google Sheets and Numbers share. */
-import { CATALOG, CREDITS_TO_GRADUATE, HUB } from "./catalog";
-import { courseOf, isFreeElective, isOpen, openArea, plannedCodes, programsIn, programsOf, type PlanState, type Status } from "./plan";
+   Statuses come from the engine's audit; the sheet keeps simple sums that Excel, Google Sheets and Numbers share. */
+import { LAYER_LABEL, hubName, shortProgramName } from "./labels";
+import {
+  beforeBU, countsToward, graduationOf, historyStatus, historyStatusText, itemCredits, termAt, termLabel, viewTerms,
+  type PlanState, type Setup, type Status,
+} from "./model";
+import type { AuditResult } from "./api";
 
-export type Kind = "code" | "mu" | "num" | "tn" | "title" | "check" | "bar" | "status" | "text";
-export type Cell = { v: string | number | boolean | null; f?: string; k?: Kind; st?: Status; span?: number; max?: number; key?: string };
+export type Kind = "code" | "mu" | "num" | "tn" | "title" | "bar" | "status" | "text";
+export type CellMark = Status | "review" | "alt";
+export type Cell = { v: string | number | boolean | null; f?: string; k?: Kind; st?: CellMark; span?: number };
 export type Row = { cls?: "hd" | "tr" | "dn" | "tot" | "ttl" | "gap"; cells: Cell[] };
 export type Sheet = { name: string; widths: number[]; rows: Row[]; hidden?: boolean };
+export type CourseFacts = { title?: string; hubUnits?: string[] };
 
 const c = (v: Cell["v"], f?: string, k: Kind = "text", extra: Partial<Cell> = {}): Cell => ({ v, f, k, ...extra });
 const blank = (): Cell => ({ v: null });
 
-export function buildWorkbook(s: PlanState): Sheet[] {
-  const PROGRAMS = programsIn(s), TERMS = s.terms, GRADUATION = s.graduation;
-  const co = (k: string) => courseOf(s, k) ?? { title: k, credits: 0, hub: [] as string[] };
-  const DONE = new Set(s.done);
-  const inPlan = new Set(plannedCodes(s));
-  const terms = TERMS.map((t) => ({ name: t.name, rows: s.rows[t.name] ?? [] }));
-  let last = 1;
-  terms.forEach((t) => (last += 1 + t.rows.length));
+type NodeResult = AuditResult["sets"][number]["root"];
+const NODE: Record<NodeResult["status"], { st: CellMark; text: string }> = {
+  satisfied: { st: "done", text: "Done" },
+  in_progress: { st: "prog", text: "In progress" },
+  in_plan: { st: "plan", text: "In your plan" },
+  missing: { st: "left", text: "Still needed" },
+  unresolved: { st: "review", text: "Advisor review" },
+  not_chosen: { st: "alt", text: "Other option" },
+  info: { st: "alt", text: "Note" },
+};
+const SET_ORDER = ["major", "minor", "special", "college", "university"];
+
+export function buildWorkbook(setup: Setup, plan: PlanState, info: { get: (code: string) => CourseFacts | undefined }, now = termAt(new Date())): Sheet[] {
+  const audit = plan.audit;
+  const GOAL = plan.requirements.totalCredits || 128;
+  const counts = (code: string) => [...new Set(countsToward(audit, code).filter((x) => x.layer !== "hub").map((x) => shortProgramName(x.set)))].join(", ");
+  const hubOf = (code: string) => (info.get(code)?.hubUnits ?? []).map(hubName).join(", ");
+
+  /* Schedule: what is done, in progress and planned, term by term */
+  const sched: Row[] = [{ cls: "hd", cells: ["Code", "Course", "Credits", "Counts toward", "BU Hub", "Status"].map((x) => c(x)) }];
+  const section = (name: string, rows: Row[]) => {
+    const tr = sched.length + 1, n = rows.length;
+    const total = rows.reduce((a, r) => a + (typeof r.cells[2].v === "number" ? r.cells[2].v : 0), 0);
+    sched.push({ cls: "tr", cells: [c(name, undefined, "tn"), blank(), c(total, n ? `=SUM(C${tr + 1}:C${tr + n})` : undefined, "num"), blank(), blank(), blank()] });
+    sched.push(...rows);
+  };
+  const histRow = (e: Setup["history"][number]): Row => {
+    const st = historyStatus(e);
+    return { cls: st === "done" ? "dn" : undefined, cells: [c(e.code, undefined, "code"), c(e.title || info.get(e.code)?.title || ""), c(e.credits, undefined, "num"), c(counts(e.code) || "Elective"), c(hubOf(e.code), undefined, "mu"), c(historyStatusText(e, now), undefined, "status", { st })] };
+  };
+  const pre = beforeBU(setup);
+  if (pre.length) section("Before BU", pre.map(histRow));
+  for (const t of viewTerms(setup, plan)) {
+    const rows = t.history.map(histRow);
+    for (const it of t.plan?.items ?? []) {
+      rows.push(it.code
+        ? { cells: [c(it.code, undefined, "code"), c(info.get(it.code)?.title ?? ""), c(it.credits, undefined, "num"), c(counts(it.code) || "Elective"), c(hubOf(it.code), undefined, "mu"), c("Planned", undefined, "status", { st: "plan" })] }
+        : { cells: [c("Open", undefined, "mu"), c(it.placeholder ?? "Open slot"), c(it.credits, undefined, "num"), c(it.for.map((f) => shortProgramName(audit?.sets.find((x) => x.setId === f.setId)?.name ?? f.setId)).join(", ")), blank(), c("Open", undefined, "status", { st: "left" })] });
+    }
+    if (rows.length) section(t.label, rows);
+  }
+  if (plan.rail.length) section("To place", plan.rail.map((it) => ({ cells: [c(it.code ?? "Open", undefined, it.code ? "code" : "mu"), c(it.code ? info.get(it.code)?.title ?? "" : it.placeholder ?? ""), c(it.credits, undefined, "num"), c(it.code ? counts(it.code) : ""), c(it.code ? hubOf(it.code) : "", undefined, "mu"), c("To place", undefined, "status", { st: "left" })] })));
+  const last = sched.length;
+  const doneCredits = setup.history.filter((e) => e.status === "completed").reduce((a, e) => a + e.credits, 0);
+  const progCredits = setup.history.filter((e) => e.status === "in_progress").reduce((a, e) => a + e.credits, 0);
+  const planCredits = itemCredits(plan.terms.flatMap((t) => t.items));
   const DR = last + 1;
-  const A_ = `Schedule!$A$2:$A$${last}`, C_ = `Schedule!$C$2:$C$${last}`, D_ = `Schedule!$D$2:$D$${last}`, F_ = `Schedule!$F$2:$F$${last}`;
-  const scheduleCodes = terms.flatMap((t) => t.rows).filter((k) => !isOpen(k));
-  const isDone = (k: string) => scheduleCodes.includes(k) && DONE.has(k);
-  const inSchedule = (k: string) => scheduleCodes.includes(k);
+  const sumIf = (text: string) => `SUMIFS(C2:C${last},F2:F${last},"${text}")`;
+  sched.push({ cls: "tot", cells: [c("Credits taken", undefined, "tn"), blank(), c(doneCredits, `=${sumIf("Taken")}+${sumIf("* credit")}`, "num"), c(Math.min(1, doneCredits / GOAL), `=MIN(1,C${DR}/${GOAL})`, "bar", { span: 3 })] });
+  sched.push({ cls: "tot", cells: [c("Credits in your plan", undefined, "tn"), blank(), c(planCredits, `=${sumIf("Planned")}+${sumIf("Open")}`, "num"), blank(), blank(), blank()] });
 
-  /* Lookup: one row per course x requirement or Hub area */
-  const pairs: [string, string, string, string][] = [];
-  PROGRAMS.forEach((P) => P.items.forEach((it) => it.options.forEach((o) => pairs.push([o, "Requirement", P.name, it.name]))));
-  HUB.forEach(([g, areas]) => areas.forEach(([a]) => [...new Set([...Object.keys(CATALOG), ...Object.keys(s.custom)])].forEach((k) => { if (co(k).hub.includes(a)) pairs.push([k, "Hub", g, a]); })));
-  const LK = pairs.length + 1;
-  const [LB, LC, LD, LE, LF] = ["B", "C", "D", "E", "F"].map((x) => `Lookup!$${x}$2:$${x}$${LK}`);
-  let hubLast = 1;
-  HUB.forEach(([, as]) => (hubLast += as.length));
-
-  const sumCredits = (filter?: string) => scheduleCodes.filter((k) => isDone(k) && (!filter || programsOf(s, k).includes(filter))).reduce((a, k) => a + co(k).credits, 0);
-  const done = sumCredits();
-
-  /* Schedule */
-  const sched: Row[] = [{ cls: "hd", cells: ["Code", "Course", "Credits", "Counts toward", "BU Hub", "Done"].map((x) => c(x)) }];
-  terms.forEach((t) => {
-    const tr = sched.length + 1, n = t.rows.length;
-    sched.push({ cls: "tr", cells: [c(t.name, undefined, "tn"), blank(), c(t.rows.reduce((a, k) => a + (isOpen(k) ? 4 : co(k).credits), 0), n ? `=SUM(C${tr + 1}:C${tr + n})` : undefined, "num"), blank(), blank(), blank()] });
-    t.rows.forEach((k) => {
-      if (isOpen(k)) {
-        sched.push({ cells: [c(isFreeElective(k) ? "Open" : "BU Hub", undefined, "mu"), c(openArea(k)), c(4, undefined, "num"), blank(), blank(), blank()] });
-      } else {
-        const cc = co(k), on = isDone(k);
-        sched.push({ cls: on ? "dn" : undefined, cells: [c(k, undefined, "code"), c(cc.title), c(cc.credits, undefined, "num"), c(programsOf(s, k).join(", ") || "Elective"), c(cc.hub.join(", "), undefined, "mu"), c(on, undefined, "check", { key: k })] });
-      }
-    });
-  });
-  sched.push({ cls: "tot", cells: [c("Credits done", undefined, "tn"), blank(), c(done, `=SUMIFS(C2:C${last},F2:F${last},TRUE)`, "num"), c(Math.min(1, done / CREDITS_TO_GRADUATE), `=MIN(1,C${DR}/${CREDITS_TO_GRADUATE})`, "bar", { span: 3 })] });
-  sched.push({ cls: "tot", cells: [c("Credits left", undefined, "tn"), blank(), c(Math.max(0, CREDITS_TO_GRADUATE - done), `=MAX(0,${CREDITS_TO_GRADUATE}-C${DR})`, "num"), blank(), blank(), blank()] });
-
-  /* Requirements */
-  const req: Row[] = [{ cls: "hd", cells: ["Program", "Requirement", "Rule", "Courses", "Need", "Done", "Planned", "Status"].map((x) => c(x)) }];
-  PROGRAMS.forEach((P) => P.items.forEach((it) => {
-    const i = req.length + 1;
-    const dn = Math.min(it.need, it.options.filter(isDone).length), pl = Math.min(it.need, it.options.filter(inSchedule).length);
-    const st: Status = dn >= it.need ? "done" : pl >= it.need ? "plan" : "left";
-    req.push({ cells: [
-      c(P.name), c(it.name), c(it.rule, undefined, "mu"), c(it.options.map((o) => o.replace("CAS ", "")).join(", "), undefined, "mu"), c(it.need, undefined, "num"),
-      c(dn, `=MIN(E${i},COUNTIFS(${LB},"Requirement",${LC},A${i},${LD},B${i},${LE},TRUE))`, "num"),
-      c(pl, `=MIN(E${i},COUNTIFS(${LB},"Requirement",${LC},A${i},${LD},B${i},${LF},TRUE))`, "num"),
-      c(st === "done" ? "Done" : st === "plan" ? "In your plan" : `${it.need - pl} left`, `=IF(F${i}>=E${i},"Done",IF(G${i}>=E${i},"In your plan",(E${i}-G${i})&" left"))`, "status", { st }),
+  /* Requirements: the engine's audit, one row per requirement */
+  const req: Row[] = [{ cls: "hd", cells: ["Program", "Requirement", "Credits", "Counted", "Still needed", "Courses", "Status"].map((x) => c(x)) }];
+  const walk = (set: string, n: NodeResult, depth: number) => {
+    if (n.status === "not_chosen") return;
+    const s = NODE[n.status];
+    req.push({ cls: depth === 0 ? "tr" : undefined, cells: [
+      c(depth === 0 ? set : null, undefined, depth === 0 ? "tn" : "mu"),
+      c(`${"  ".repeat(Math.max(0, depth - 1))}${n.label}`),
+      c(n.neededCredits || null, undefined, "num"),
+      c(n.appliedCredits || null, undefined, "num"),
+      c(n.missingCredits || null, undefined, "num"),
+      c(n.appliedCourses.join(", "), undefined, "mu"),
+      c(s.text, undefined, "status", { st: s.st }),
     ] });
-  }));
+    if (depth < 3) for (const k of n.children ?? []) walk(set, k, depth + 1);
+  };
+  const sets = [...(audit?.sets ?? [])].filter((x) => x.layer !== "hub").sort((a, b) => SET_ORDER.indexOf(a.layer) - SET_ORDER.indexOf(b.layer));
+  for (const set of sets) walk(`${shortProgramName(set.name)} · ${LAYER_LABEL[set.layer] ?? set.layer}`, set.root, 0);
 
   /* BU Hub */
-  const hub: Row[] = [{ cls: "hd", cells: ["Group", "Area", "Units", "Courses", "Done", "Status"].map((x) => c(x)) }];
-  let hubDone = 0;
-  HUB.forEach(([g, areas]) => areas.forEach(([a, n], j) => {
-    const i = hub.length + 1;
-    const sup = [...inPlan].filter((k) => co(k).hub.includes(a) && inSchedule(k));
-    const dn = Math.min(n, sup.filter(isDone).length);
-    hubDone += dn;
-    const st: Status = dn >= n ? "done" : sup.length >= n ? "plan" : "left";
-    hub.push({ cells: [
-      c(j ? null : g, undefined, "mu"), c(a), c(n, undefined, "num"), c(sup.map((k) => k.replace("CAS ", "")).join(", "), undefined, "mu"),
-      c(dn, `=MIN(C${i},COUNTIFS(${LB},"Hub",${LD},B${i},${LE},TRUE))`, "num"),
-      c(st === "done" ? "Done" : st === "plan" ? "In your plan" : "Left", `=IF(E${i}>=C${i},"Done",IF(COUNTIFS(${LB},"Hub",${LD},B${i},${LF},TRUE)>=C${i},"In your plan","Left"))`, "status", { st }),
-    ] });
-  }));
-
-  /* Lookup */
-  const look: Row[] = [{ cls: "hd", cells: ["Code", "Kind", "Group", "Name", "Done", "Planned"].map((x) => c(x)) }];
-  pairs.forEach(([k, kind, g, n]) => {
-    const i = look.length + 1;
-    look.push({ cells: [c(k, undefined, "code"), c(kind, undefined, "mu"), c(g), c(n), c(isDone(k), `=COUNTIFS(${A_},A${i},${F_},TRUE)>0`), c(inSchedule(k), `=COUNTIF(${A_},A${i})>0`)] });
-  });
+  const hub: Row[] = [{ cls: "hd", cells: ["Area", "Units", "Counted", "Courses", "Status"].map((x) => c(x)) }];
+  const hubSet = audit?.sets.find((x) => x.layer === "hub");
+  const hubWalk = (n: NodeResult, depth: number) => {
+    if (n.status === "not_chosen") return;
+    const s = NODE[n.status];
+    const leaf = !n.children?.length;
+    if (depth > 0) hub.push({ cls: leaf ? undefined : "tr", cells: [c(n.label, undefined, leaf ? "text" : "tn"), c(leaf ? n.neededCourses || null : null, undefined, "num"), c(leaf ? n.appliedCourses.length || null : null, undefined, "num"), c(n.appliedCourses.join(", "), undefined, "mu"), c(s.text, undefined, "status", { st: s.st })] });
+    for (const k of n.children ?? []) hubWalk(k, depth + 1);
+  };
+  if (hubSet) hubWalk(hubSet.root, 0);
 
   /* Summary */
-  const opens = terms.reduce((a, t) => a + t.rows.filter(isOpen).length, 0);
-  const left = scheduleCodes.filter((k) => !isDone(k)).length + opens;
-  const majors = PROGRAMS.map((p) => `${p.name} ${p.kind.toLowerCase()}`).join(", ");
-  const first = TERMS.find((t) => !t.pre)?.name;
-  const R = (i: number, label: string, v: number, goal: number, f: string): Row => ({ cells: [c(label), c(v, f, "num"), c(goal, undefined, "num"), c(Math.min(1, v / goal), `=MIN(1,B${i}/C${i})`, "bar")] });
+  const programs = sets.filter((x) => x.layer === "major" || x.layer === "minor" || x.layer === "special").map((x) => shortProgramName(x.name)).join(", ");
+  const grad = graduationOf(plan);
+  const R = (i: number, label: string, v: number, goal: number, f?: string): Row => ({ cells: [c(label), c(v, f, "num"), c(goal, undefined, "num"), c(goal ? Math.min(1, v / goal) : 0, `=IF(C${i}=0,0,MIN(1,B${i}/C${i}))`, "bar")] });
   const summary: Row[] = [
     { cls: "ttl", cells: [c("BUPath plan", undefined, "title", { span: 4 })] },
-    { cells: [c(`${majors} · ${first} to ${GRADUATION}`, undefined, "mu", { span: 4 })] },
+    { cells: [c(`${programs}${grad ? ` · finishing ${termLabel(grad)}` : ""}`, undefined, "mu", { span: 4 })] },
     { cls: "gap", cells: [c(null, undefined, "text", { span: 4 })] },
-    { cls: "hd", cells: ["Measure", "Done", "Goal", "Progress"].map((x) => c(x)) },
-    R(5, "Credits", done, CREDITS_TO_GRADUATE, `=Schedule!C${DR}`),
-    ...PROGRAMS.map((P, j) => R(6 + j, `${P.name} ${P.kind.toLowerCase()} credits`, sumCredits(P.name), P.items.reduce((x, it) => x + it.need * 4, 0), `=SUMIFS(${C_},${D_},"*${P.name}*",${F_},TRUE)`)),
-    R(6 + PROGRAMS.length, "BU Hub units", hubDone, 26, `=SUM('BU Hub'!E2:E${hubLast})`),
-    { cells: [c("Courses left"), c(left, `=COUNTIF(${F_},FALSE)+COUNTIF(${A_},"BU Hub")+COUNTIF(${A_},"Open")`, "num"), blank(), blank()] },
-    { cells: [c("Expected graduation"), c(GRADUATION, undefined, "num"), blank(), blank()] },
+    { cls: "hd", cells: ["Measure", "Credits", "Goal", "Progress"].map((x) => c(x)) },
+    R(5, "Taken", doneCredits, GOAL, `=Schedule!C${DR}`),
+    R(6, "Taken and in progress", doneCredits + progCredits, GOAL),
+    R(7, "Taken, in progress and planned", doneCredits + progCredits + planCredits, GOAL),
+    { cls: "gap", cells: [c(null, undefined, "text", { span: 4 })] },
+    { cls: "hd", cells: ["Program", "Counted", "Still needed", "Status"].map((x) => c(x)) },
+    ...sets.map((x): Row => ({ cells: [c(`${shortProgramName(x.name)} · ${LAYER_LABEL[x.layer] ?? x.layer}`), c(x.appliedCredits, undefined, "num"), c(x.missingCredits, undefined, "num"), c(NODE[x.status].text, undefined, "status", { st: NODE[x.status].st })] })),
+    ...(hubSet ? [{ cells: [c("BU Hub"), c(null), c(null), c(NODE[hubSet.status].text, undefined, "status", { st: NODE[hubSet.status].st })] } as Row] : []),
   ];
 
   return [
-    { name: "Summary", widths: [260, 100, 100, 300], rows: summary },
-    { name: "Schedule", widths: [120, 300, 80, 200, 260, 70], rows: sched },
-    { name: "Requirements", widths: [160, 140, 210, 250, 60, 60, 70, 140], rows: req },
-    { name: "BU Hub", widths: [260, 240, 70, 220, 70, 140], rows: hub },
-    { name: "Lookup", widths: [110, 110, 200, 260, 70, 80], rows: look, hidden: true },
+    { name: "Summary", widths: [300, 100, 100, 220], rows: summary },
+    { name: "Schedule", widths: [120, 300, 70, 220, 260, 120], rows: sched },
+    { name: "Requirements", widths: [220, 300, 70, 70, 90, 280, 130], rows: req },
+    { name: "BU Hub", widths: [300, 60, 70, 280, 130], rows: hub },
   ];
 }
 
 /* ---------- .xlsx writer (ExcelJS is passed in so this file stays framework-free) ---------- */
 type ExcelJSLike = typeof import("exceljs");
 
-export async function workbookBytes(ExcelJS: ExcelJSLike, sheets: Sheet[], opts: { dropdowns?: boolean } = {}): Promise<ArrayBuffer> {
-  const dropdowns = opts.dropdowns ?? true;
+export async function workbookBytes(ExcelJS: ExcelJSLike, sheets: Sheet[]): Promise<ArrayBuffer> {
   const INK = "FF141311", INK2 = "FF575249", RULE = "FFD3CCBF", SAND = "FFF2EEE6", PAPER = "FFFBFAF7", RED = "FFCC0000";
   const SANS = "Source Sans 3", SERIF = "Source Serif 4";
   const thin = { style: "thin" as const, color: { argb: RULE } }, inkline = { style: "thin" as const, color: { argb: INK } };
@@ -144,9 +150,8 @@ export async function workbookBytes(ExcelJS: ExcelJSLike, sheets: Sheet[], opts:
         x.font = cell.k === "title" ? { name: SERIF, size: 20, color: { argb: INK } }
           : cell.k === "tn" ? { name: SERIF, size: 13, color: { argb: INK } }
           : { name: SANS, size: 11, bold, color: { argb: cell.k === "mu" ? INK2 : INK } };
-        x.alignment = { vertical: "middle", horizontal: cell.k === "num" ? "right" : cell.k === "check" ? "center" : undefined };
+        x.alignment = { vertical: "middle", horizontal: cell.k === "num" ? "right" : undefined };
         if (cell.k === "bar") x.numFmt = "0%";
-        if (cell.k === "check" && dropdowns) x.dataValidation = { type: "list", allowBlank: true, formulae: ['"TRUE,FALSE"'] };
         if (cell.span && cell.span > 1) { ws.mergeCells(ri + 1, col, ri + 1, col + cell.span - 1); col += cell.span; } else col += 1;
       });
       if (row.cls === "ttl") ws.getRow(ri + 1).height = 32;
@@ -156,7 +161,7 @@ export async function workbookBytes(ExcelJS: ExcelJSLike, sheets: Sheet[], opts:
     bars.forEach((ref) => ws.addConditionalFormatting({ ref, rules: [{ type: "dataBar", priority: 1, cfvo: [{ type: "num", value: 0 }, { type: "num", value: 1 }], color: { argb: RED } } as never] }));
     if (sh.name === "Schedule") {
       const lastRow = sh.rows.length - 2;
-      ws.addConditionalFormatting({ ref: `A2:F${lastRow}`, rules: [{ type: "expression", priority: 2, formulae: ["$F2=TRUE"], style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFF8F5EF" } } } } as never] });
+      ws.addConditionalFormatting({ ref: `A2:F${lastRow}`, rules: [{ type: "expression", priority: 2, formulae: ['$F2="Taken"'], style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFF8F5EF" } } } } as never] });
     }
   }
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;

@@ -2,14 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, EllipsisVertical, FileText, FlaskConical, Pencil, PencilLine, Plane, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { api, errorText, type CapacityResult, type InputIssue, type ProgramSummary, type TranscriptResponse } from "../../lib/bupath/api";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
   blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
   newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
 } from "../../lib/bupath/model";
-import { SAMPLE_TRANSCRIPT_NAME, SAMPLE_TRANSCRIPT_TEXT } from "../../lib/bupath/sample";
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
 import { useAsync } from "../../lib/bupath/use-async";
 import type { Strm } from "../../lib/engine/types";
@@ -20,6 +19,8 @@ import { CoursePicker, ErrorNote, IssueList, IssueMark, KindTag, Loading, Mark, 
 
 const STEPS = ["Transcript", "Programs", "Review"];
 const BEFORE = "Before BU";
+/** "CAS MA 123"; AP and IB credit with no listed BU equivalent carries the exam name instead. */
+const BU_CODE = /^[A-Z]{2,4} [A-Z]{2,4} \w+$/;
 
 export function SetupView() {
   const hydrated = useHydrated();
@@ -138,6 +139,8 @@ function EditRow({ entry, terms, taken, onSave, onCancel }: { entry: HistoryEntr
             ...entry, code: pick.code, title: pick.title, credits: pick.credits, printed: undefined,
             strm: term === BEFORE ? undefined : term as Strm,
             source: term === BEFORE ? (entry.source === "BU" ? "transfer" : entry.source) : "BU",
+            // a course moved into a term that has yet to start is registered, which the engine reads as in progress
+            status: term !== BEFORE && term > termAt(new Date()) && entry.status === "completed" ? "in_progress" : entry.status,
           })}>Save</button>
         </span>
       </div>
@@ -186,7 +189,6 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
     input.value = "";
     if (f) read(f.name, () => api.transcriptFile(f));
   }
-  const sample = () => read(SAMPLE_TRANSCRIPT_NAME, () => api.transcriptText(SAMPLE_TRANSCRIPT_TEXT));
   const accept = ".pdf,application/pdf,.html,.htm,.txt,text/plain";
 
   return (
@@ -196,22 +198,19 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
       {reading && <div className="file"><FileText strokeWidth={SW} /><div><div>{reading}</div><Loading inline>Reading your transcript</Loading></div></div>}
       {readError && <ErrorNote onRetry={readError.retry}>{readError.msg}</ErrorNote>}
       {reading ? null : !file && !entries.length && !manual ? (
-        <>
-          <div className="choose">
-            <label className="dz">
-              <input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} />
-              <Upload strokeWidth={SW} />
-              <span>Upload your transcript</span>
-              <span className="sm mu">The unofficial PDF from the BU Student Link</span>
-            </label>
-            <button type="button" className="dz" onClick={() => setManual(true)}>
-              <PencilLine strokeWidth={SW} />
-              <span>Add courses by hand</span>
-              <span className="sm mu">Search the BU catalog, term by term</span>
-            </button>
-          </div>
-          <button type="button" className="btn s q demo" onClick={sample}><FlaskConical strokeWidth={SW} />Try a sample BU transcript</button>
-        </>
+        <div className="choose">
+          <label className="dz">
+            <input type="file" accept={accept} className="vh" onChange={(e) => onFile(e.currentTarget)} />
+            <Upload strokeWidth={SW} />
+            <span>Upload your transcript</span>
+            <span className="sm mu">The unofficial PDF from the BU Student Link</span>
+          </label>
+          <button type="button" className="dz" onClick={() => setManual(true)}>
+            <PencilLine strokeWidth={SW} />
+            <span>Add courses by hand</span>
+            <span className="sm mu">Search the BU catalog, term by term</span>
+          </button>
+        </div>
       ) : (
         <>
           {file ? (
@@ -267,7 +266,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
                   ) : (
                     <div className="crow tx-r" key={e.id}>
                       <Mark s={historyStatus(e)} />
-                      <span className="code">{e.code}</span><span className="ttl">{e.title}</span>
+                      <span className="code">{BU_CODE.test(e.code) ? e.code : e.source}</span><span className="ttl">{e.title}</span>
                       <span className="sm mu">{historyStatusText(e, cur)}</span>
                       <span className="cr">{e.credits}</span>
                       <RowMenu code={e.code} onEdit={() => setEditing(e.id)} onDelete={() => save(entries.filter((x) => x.id !== e.id))} />
@@ -301,6 +300,12 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
 
   const colleges = [...new Set(list.filter((p) => MAJOR_KINDS.includes(p.kind)).map((p) => p.school))].sort((a, b) => schoolName(a).localeCompare(schoolName(b)));
   const years = [...new Set(list.flatMap((p) => p.catalogYears))].sort().reverse();
+  /* the Bulletin BUPath has closest to the entry year, when the entry year's own is not loaded */
+  useEffect(() => {
+    if (!years.length || years.includes(setup.catalogYear)) return;
+    const want = catalogYearFor(setup.entryStrm);
+    update({ catalogYear: years.find((y) => y <= want) ?? years[years.length - 1] });
+  }, [years.join(","), setup.catalogYear]); // eslint-disable-line react-hooks/exhaustive-deps
   const note = (p: ProgramSummary) => [p.kind !== "major" && p.kind !== "minor" ? KIND_LABEL[p.kind] : null, p.degree, p.hasRules ? null : "Requirements coming soon"].filter(Boolean).join(" · ") || undefined;
   const majors = list.filter((p) => MAJOR_KINDS.includes(p.kind) && p.school === setup.college).map((p) => ({ id: p.id, label: p.name, note: note(p) }));
   const minors = list.filter((p) => p.kind === "minor").map((p) => ({ id: p.id, label: p.name, note: p.school === setup.college ? undefined : schoolShort(p.school) }));
