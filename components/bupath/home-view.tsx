@@ -4,11 +4,11 @@ import { useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Laptop } from "lucide-react";
+import { ArrowRight, CalendarRange, Download, Laptop, ListChecks, Search } from "lucide-react";
 import { useApp, useHydrated } from "../../lib/bupath/store";
 import { Brand, PlanMenu } from "./app-header";
 import { PhotoWarp } from "./photo-warp";
-import { Mark, SW } from "./ui";
+import { SW } from "./ui";
 
 export function Privacy() {
   return (
@@ -26,12 +26,12 @@ export function HomeView() {
   useEffect(() => { router.prefetch("/setup"); }, [router]);
   useEffect(() => { if (hydrated && plan) router.replace("/plan"); }, [hydrated, plan, router]);
 
-  const steps = [
-    { t: "Your transcript", d: "Courses you have already taken at BU", done: !!setup?.transcriptSeen },
-    { t: "Your programs", d: "Majors, minors, and when you finish", done: !!setup?.majors.length },
-    { t: "Your plan", d: "Every semester through graduation", done: false },
+  const features = [
+    { t: "Your plan", d: "Every semester through graduation, built from your majors and minors. Drag courses between terms and it rechecks as you go.", I: CalendarRange },
+    { t: "Your progress", d: "Each requirement for your programs and the BU Hub, marked done, in progress or still to come.", I: ListChecks },
+    { t: "BU's course list", d: "Every BU course, sorted by department and college, with Hub areas on each one.", I: Search },
+    { t: "Export", d: "Send it to Google Sheets or Excel to check anytime or share with your advisor.", I: Download },
   ];
-  const cur = steps.findIndex((x) => !x.done);
   const started = hydrated && !!setup;
 
   return (
@@ -56,14 +56,15 @@ export function HomeView() {
             <p className="credit">Photo: Fletcher6, CC BY-SA 3.0</p>
           </div>
           <div className="stack">
-            <ol className="home-steps">
-              {steps.map((x, i) => (
-                <li className={`hs${i === cur ? " cur" : ""}`} key={x.t}>
-                  {x.done ? <Mark s="done" /> : <span className="stp-n">{i + 1}</span>}
-                  <div><div>{x.t}</div><div className="sm mu">{x.d}</div></div>
+            <ul className="home-feats">
+              {features.map(({ t, d, I }) => (
+                <li className="hf" key={t}>
+                  <I strokeWidth={SW} />
+                  <h2>{t}</h2>
+                  <p className="sm mu">{d}</p>
                 </li>
               ))}
-            </ol>
+            </ul>
           </div>
         </div>
       </main>

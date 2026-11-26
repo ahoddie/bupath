@@ -68,7 +68,7 @@ export function Listbox({ label, value, options, onChange, placeholder = "Choose
 
 export type ComboOption = { id: string; label: string; note?: string; disabled?: string };
 
-export function Combobox({ label, values, options, onChange, placeholder }: { label: string; values: string[]; options: ComboOption[]; onChange: (v: string[]) => void; placeholder: string }) {
+export function Combobox({ label, values, options, onChange, placeholder, chipNote }: { label: string; values: string[]; options: ComboOption[]; onChange: (v: string[]) => void; placeholder: string; chipNote?: (id: string, i: number) => string | undefined }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useOutside(open, () => setOpen(false));
@@ -80,8 +80,8 @@ export function Combobox({ label, values, options, onChange, placeholder }: { la
       <label className="fl" htmlFor={id}>{label}</label>
       <div className={`cb${open ? " open" : ""}`} ref={ref}>
         <div className="fld">
-          {values.map((v) => (
-            <span className="chip" key={v}>{byId(v)?.label}<button type="button" aria-label={`Remove ${byId(v)?.label}`} onClick={() => onChange(values.filter((x) => x !== v))}><X strokeWidth={SW} /></button></span>
+          {values.map((v, i) => (
+            <span className="chip" key={v}>{byId(v)?.label}{chipNote?.(v, i) && <span className="chip-n"> · {chipNote(v, i)}</span>}<button type="button" aria-label={`Remove ${byId(v)?.label}`} onClick={() => onChange(values.filter((x) => x !== v))}><X strokeWidth={SW} /></button></span>
           ))}
           <input id={id} value={q} placeholder={placeholder} role="combobox" aria-expanded={open} aria-controls={`${id}-l`} autoComplete="off"
             onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={(e) => { if (!ref.current?.contains(e.relatedTarget as Node)) setOpen(false); }} onChange={(e) => { setQ(e.target.value); setOpen(true); }}

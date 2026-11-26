@@ -214,7 +214,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
               <span className="sm mu">Search the BU catalog, term by term</span>
             </button>
           </div>
-          <button type="button" className="btn s q new-bu" onClick={() => { const fresh = blankSetup(now).entryStrm; update({ entryStrm: fresh, catalogYear: catalogYearFor(fresh) }); onNext(); }}><Sprout strokeWidth={SW} />I&apos;m new to BU and starting fresh</button>
+          <button type="button" className="btn s q new-bu" onClick={() => { const fresh = blankSetup(now).entryStrm; update({ entryStrm: fresh, catalogYear: catalogYearFor(fresh) }); onNext(); }}><Sprout strokeWidth={SW} />I&apos;m new to BU</button>
         </>
       ) : (
         <>
@@ -299,7 +299,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const progs = usePrograms();
   const abroad = useAsync(setup.abroad.on ? "abroad" : null, (signal) => api.abroad(signal));
   const [tried, setTried] = useState(false);
-  const [extra, setExtra] = useState(setup.abroad.on || !!setup.gap?.on || setup.summer || setup.special.length > 0 || setup.load !== 4 || !setup.useAP);
+  const [extra, setExtra] = useState(setup.abroad.on || !!setup.gap?.on || setup.summer || setup.special.length > 0 || !!setup.accelerated || setup.load !== 4 || !setup.useAP);
   const list = progs.data?.programs ?? [];
   const byId = (id: string) => list.find((p) => p.id === id);
 
@@ -308,7 +308,9 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const inKhc = !!khc && setup.special.includes(khc.id);
   const setMajors = (ids: string[]) => {
     const college = byId(ids[0] ?? "")?.school ?? setup.college;
-    update({ majors: ids, college, special: setup.special.filter((id) => id === khc?.id || byId(id)?.school === college) });
+    /* the first major sets the degree school; a later major from another school is a second degree */
+    const dualDegree = ids.slice(1).filter((id) => { const sc = byId(id)?.school; return !!sc && sc !== college; });
+    update({ majors: ids, college, dualDegree, special: setup.special.filter((id) => id === khc?.id || byId(id)?.kind === "special" || byId(id)?.school === college) });
   };
   const years = [...new Set(list.flatMap((p) => p.catalogYears))].sort().reverse();
   /* the Bulletin BUPath has closest to the entry year, when the entry year's own is not loaded */
@@ -326,6 +328,16 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const minors = list.filter((p) => p.kind === "minor")
     .map((p) => ({ id: p.id, label: p.name, note: withSchool(p), disabled: majorFields.has(fieldOf(p.name)) ? "Same field as your major" : undefined }));
   const honors = list.filter((p) => p.kind === "honors" && p.school === setup.college);
+  /* programs that sit beside any degree, like ROTC */
+  const specials = list.filter((p) => p.kind === "special");
+  /* one ROTC choice, then its branch */
+  const BRANCHES = ["rotc-army", "rotc-navy", "rotc-air-force"];
+  const rotc = specials.filter((p) => p.school === "rotc").sort((x, y) => BRANCHES.indexOf(x.id) - BRANCHES.indexOf(y.id));
+  const rotcPick = rotc.find((p) => setup.special.includes(p.id));
+  const [rotcOn, setRotcOn] = useState(false);
+  const rotcShown = rotcOn || !!rotcPick;
+  const toggleSpecial = (id: string, v: boolean) => update({ special: v ? [...setup.special, id] : setup.special.filter((x) => x !== id) });
+  const accelerated = list.filter((p) => p.kind === "accelerated").map((p) => ({ id: p.id, label: p.name, note: withSchool(p) }));
 
   /* programs the transcript names, matched by name within the college */
   const suggestions = (setup.suggested ?? []).map((n) => list.find((p) => p.kind === "major" && shortProgramName(p.name).toLowerCase() === n.toLowerCase()))
@@ -365,7 +377,8 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
       </div>
       <div className="stack form-more">
         <div>
-          <Combobox label="Majors" values={setup.majors} options={majors} onChange={setMajors} placeholder="Search majors" />
+          <Combobox label="Majors" values={setup.majors} options={majors} onChange={setMajors} placeholder="Search majors"
+            chipNote={(id) => { const sc = byId(id)?.school; return !sc ? undefined : setup.dualDegree?.includes(id) ? `Dual degree · ${schoolShort(sc)}` : schoolShort(sc); }} />
           {suggestions.length > 0 && (
             <div className="sugg row">
               <span className="sm mu">From your transcript</span>
@@ -375,18 +388,57 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
           {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Your plan starts from at least one major</p>}
         </div>
         <Combobox label="Minors" values={setup.minors} options={minors} onChange={(v) => update({ minors: v })} placeholder="Search minors" />
-        <div className="field"><span className="fl" id="sp-l">Special programs</span>
-          <div className="hon-opts" role="group" aria-labelledby="sp-l">
-            <Checkbox checked={!!setup.cgs} onChange={(v) => update({ cgs: v })}>{schoolName("cgs")}</Checkbox>
-            {khc && <Checkbox checked={inKhc} onChange={(v) => update({ special: v ? [...setup.special, khc.id] : setup.special.filter((x) => x !== khc.id) })}>{khc.name}</Checkbox>}
-          </div>
-        </div>
       </div>
       <div className="xbox">
-        <button type="button" className={`xhead${extra ? " open" : ""}`} aria-expanded={extra} onClick={() => setExtra(!extra)}>Optional<ChevronDown className="chev" strokeWidth={SW} /></button>
+        <button type="button" className={`xhead${extra ? " open" : ""}`} aria-expanded={extra} onClick={() => setExtra(!extra)}><span>Optional <span className="xhead-n">(Honors college, ROTC, study abroad and more)</span></span><ChevronDown className="chev" strokeWidth={SW} /></button>
         <div className={`exp${extra ? " open" : ""}`} inert={!extra}>
           <div>
             <div className="xin">
+              <h3 className="xg" id="xg-p">Programs</h3>
+              <div className="xtra">
+                <Checkbox checked={!!setup.cgs} onChange={(v) => update({ cgs: v })}>{schoolName("cgs")}</Checkbox>
+              </div>
+              {khc && (
+                <div className="xtra">
+                  <Checkbox checked={inKhc} onChange={(v) => toggleSpecial(khc.id, v)}>{schoolName("khc")}</Checkbox>
+                </div>
+              )}
+              {rotc.length > 0 && (
+                <div className="xtra">
+                  <Checkbox checked={rotcShown} onChange={(v) => { setRotcOn(v); if (!v) update({ special: setup.special.filter((id) => !rotc.some((r) => r.id === id)) }); }}>ROTC</Checkbox>
+                  <div className={`exp${rotcShown ? " open" : ""}`} inert={!rotcShown}>
+                    <div>
+                      <div className="xtra-b">
+                        <div className="field"><span className="fl" id="rotc-t">Which branch?</span>
+                          <div className="seg wrap" role="group" aria-labelledby="rotc-t">
+                            {rotc.map((r) => <button type="button" key={r.id} aria-pressed={rotcPick?.id === r.id}
+                              onClick={() => update({ special: [...setup.special.filter((id) => !rotc.some((x) => x.id === id)), r.id] })}>{r.name.replace(/\s+ROTC$/, "")}</button>)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {honors.length > 0 && (
+                <div className="xtra">
+                  <span className="fl" id="hon-l">Honors</span>
+                  <div className="xtra-b hon-opts" role="group" aria-labelledby="hon-l">
+                    {honors.map((H) => (
+                      <Checkbox key={H.id} checked={setup.special.includes(H.id)} onChange={(v) => update({ special: v ? [...setup.special, H.id] : setup.special.filter((x) => x !== H.id) })}>
+                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{schoolName(H.school)}</span></span>
+                      </Checkbox>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {accelerated.length > 0 && (
+                <div className="xtra">
+                  <Combobox label="Bachelor’s to master’s" values={setup.accelerated ? [setup.accelerated] : []} options={accelerated}
+                    onChange={(v) => update({ accelerated: v[v.length - 1] })} placeholder="Search programs" />
+                </div>
+              )}
+              <h3 className="xg" id="xg-y">Your plan</h3>
               <div className="xtra">
                 <div className="field"><span className="fl" id="ld-l">Courses a semester</span>
                   <div className="seg" role="group" aria-labelledby="ld-l">
@@ -434,18 +486,6 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
                   </div>
                 </div>
               </div>
-              {honors.length > 0 && (
-                <div className="xtra">
-                  <span className="fl" id="hon-l">Honors</span>
-                  <div className="xtra-b hon-opts" role="group" aria-labelledby="hon-l">
-                    {honors.map((H) => (
-                      <Checkbox key={H.id} checked={setup.special.includes(H.id)} onChange={(v) => update({ special: v ? [...setup.special, H.id] : setup.special.filter((x) => x !== H.id) })}>
-                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{schoolName(H.school)}</span></span>
-                      </Checkbox>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -486,17 +526,21 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
 
   const counted = setup.history.filter((e) => e.code && e.status !== "failed" && e.status !== "withdrawn");
   const credits = counted.reduce((a, e) => a + e.credits, 0);
-  const chips = (ids: string[], kind: string) => ids.map((id) => <span className="chip ro" key={id}>{name(id)?.name ?? id}<KindTag kind={kind} /></span>);
+  const chips = (ids: string[], kind: string) => ids.map((id) => {
+    const p = name(id), tag = p && p.kind !== "major" && p.kind !== "minor" ? KIND_LABEL[p.kind] ?? kind : kind;
+    const label = p ? shortProgramName(p.name).replace(new RegExp(`\\s+${tag}$`, "i"), "") : id;
+    return <span className="chip ro" key={id}>{label}<KindTag kind={tag} /></span>;
+  });
   const rows: [string, React.ReactNode, number][] = [
-    ["Programs", <span className="row" style={{ gap: 6 }} key="p">{chips(setup.majors, "Major")}{chips(setup.minors, "Minor")}</span>, 1],
+    ["Programs", <span className="row" style={{ gap: 6 }} key="p">{chips(setup.majors, "Major")}{chips(setup.minors, "Minor")}{chips(setup.special, "Special program")}{chips(setup.accelerated ? [setup.accelerated] : [], "Bachelor’s to master’s")}</span>, 1],
     ["Terms", `${termLabel(setup.entryStrm)} to ${finishLabel(finishStrm(setup))} · ${setup.years} years`, 1],
     ["Bulletin year", setup.catalogYear, 1],
-    ["School or college", setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college), 1],
+    ["School or college", [setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college),
+      ...[...new Set((setup.dualDegree ?? []).map((id) => name(id)?.school).filter((x): x is string => !!x))].map((sc) => `dual degree in ${schoolName(sc)}`)].join(", plus a "), 1],
     ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
     ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{termLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
     ...(setup.summer ? [["Summer classes", "Summers open for courses", 1] as [string, React.ReactNode, number]] : []),
-    ...(setup.special.length ? [["Honors", setup.special.map((id) => name(id)?.name ?? id).join(", "), 1] as [string, React.ReactNode, number]] : []),
-    ["Courses so far", setup.history.length ? `${counted.length} courses · ${credits} credits` : "Starting fresh", 0],
+    ["Courses so far", setup.history.length ? `${counted.length} courses · ${credits} credits` : "None", 0],
   ];
   const issues = checks.data?.input ?? [];
 

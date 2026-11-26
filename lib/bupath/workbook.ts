@@ -68,24 +68,35 @@ export function buildWorkbook(setup: Setup, plan: PlanState, info: { get: (code:
   sched.push({ cls: "tot", cells: [c("Credits taken", undefined, "tn"), blank(), c(doneCredits, `=${sumIf("Taken")}+${sumIf("* credit")}`, "num"), c(Math.min(1, doneCredits / GOAL), `=MIN(1,C${DR}/${GOAL})`, "bar", { span: 3 })] });
   sched.push({ cls: "tot", cells: [c("Credits in your plan", undefined, "tn"), blank(), c(planCredits, `=${sumIf("Planned")}+${sumIf("Open")}`, "num"), blank(), blank(), blank()] });
 
-  /* Requirements: the engine's audit, one row per requirement */
-  const req: Row[] = [{ cls: "hd", cells: ["Program", "Requirement", "Credits", "Counted", "Still needed", "Courses", "Status"].map((x) => c(x)) }];
-  const walk = (set: string, n: NodeResult, depth: number) => {
+  /* Requirements: the engine's audit, one section per program, one row per requirement.
+     "Still needed" reads in courses, and in credits only where a rule is counted in credits. */
+  const req: Row[] = [{ cls: "hd", cells: ["Requirement", "Courses", "Still needed", "Status"].map((x) => c(x)) }];
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const left = (n: NodeResult) => n.status === "satisfied" ? "" : n.missingCourses ? plural(n.missingCourses, "course") : n.missingCredits ? plural(n.missingCredits, "credit") : "";
+  /* Group rows leave courses to the rows under them; a row named for its course skips repeating it. */
+  const squash = (t: string) => t.replace(/\s+/g, "").toUpperCase();
+  const shownCourses = (n: NodeResult, depth: number) => {
+    if (n.children?.length && depth < 3) return "";
+    const label = squash(n.label);
+    return n.appliedCourses.every((code) => label.includes(squash(code))) ? "" : n.appliedCourses.join(", ");
+  };
+  const walk = (n: NodeResult, depth: number) => {
     if (n.status === "not_chosen") return;
     const s = NODE[n.status];
-    req.push({ cls: depth === 0 ? "tr" : undefined, cells: [
-      c(depth === 0 ? set : null, undefined, depth === 0 ? "tn" : "mu"),
-      c(`${"  ".repeat(Math.max(0, depth - 1))}${n.label}`),
-      c(n.neededCredits || null, undefined, "num"),
-      c(n.appliedCredits || null, undefined, "num"),
-      c(n.missingCredits || null, undefined, "num"),
-      c(n.appliedCourses.join(", "), undefined, "mu"),
+    if (depth > 0) req.push({ cells: [
+      c(`${"   ".repeat(depth - 1)}${n.label}`),
+      c(shownCourses(n, depth), undefined, "mu"),
+      c(left(n), undefined, "mu"),
       c(s.text, undefined, "status", { st: s.st }),
     ] });
-    if (depth < 3) for (const k of n.children ?? []) walk(set, k, depth + 1);
+    if (depth < 3) for (const k of n.children ?? []) walk(k, depth + 1);
   };
   const sets = [...(audit?.sets ?? [])].filter((x) => x.layer !== "hub").sort((a, b) => SET_ORDER.indexOf(a.layer) - SET_ORDER.indexOf(b.layer));
-  for (const set of sets) walk(`${shortProgramName(set.name)} · ${LAYER_LABEL[set.layer] ?? set.layer}`, set.root, 0);
+  for (const set of sets) {
+    const s = NODE[set.root.status];
+    req.push({ cls: "tr", cells: [c(`${shortProgramName(set.name)} · ${LAYER_LABEL[set.layer] ?? set.layer}`, undefined, "tn"), blank(), c(left(set.root), undefined, "mu"), c(s.text, undefined, "status", { st: s.st })] });
+    walk(set.root, 0);
+  }
 
   /* BU Hub */
   const hub: Row[] = [{ cls: "hd", cells: ["Area", "Units", "Counted", "Courses", "Status"].map((x) => c(x)) }];
@@ -120,7 +131,7 @@ export function buildWorkbook(setup: Setup, plan: PlanState, info: { get: (code:
   return [
     { name: "Summary", widths: [300, 100, 100, 220], rows: summary },
     { name: "Schedule", widths: [120, 300, 70, 220, 260, 120], rows: sched },
-    { name: "Requirements", widths: [220, 300, 70, 70, 90, 280, 130], rows: req },
+    { name: "Requirements", widths: [340, 300, 120, 140], rows: req },
     { name: "BU Hub", widths: [300, 60, 70, 280, 130], rows: hub },
   ];
 }

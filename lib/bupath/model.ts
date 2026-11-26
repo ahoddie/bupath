@@ -33,8 +33,12 @@ export type Setup = {
   /** Starts at the College of General Studies. Optional in stored setups from before it existed. */
   cgs?: boolean;
   majors: string[];
+  /** Later majors from a school other than the first major's: each is a second degree (Dual Degree Program). Optional in stored setups from before it existed. */
+  dualDegree?: string[];
   minors: string[];
   special: string[];
+  /** Bachelor's-to-master's program (BA/MA, BS/MS, BA/MD). Optional in stored setups from before it existed. */
+  accelerated?: string;
   load: Load;
   summer: boolean;
   useAP: boolean;
@@ -142,8 +146,10 @@ export function toStudent(s: Setup): StudentInput {
     leaves: s.gap?.on ? [...s.gap.terms].sort() : [],
     selection: {
       catalogYear: s.catalogYear, college: s.college, ...(s.cgs ? { cgs: true } : {}),
-      majors: s.majors.map((programId, i) => (i ? { programId, mode: "double_major" as const } : { programId })),
+      majors: s.majors.map((programId, i) => (i ? { programId, mode: s.dualDegree?.includes(programId) ? ("dual_degree" as const) : ("double_major" as const) } : { programId })),
       minors: s.minors, special: s.special,
+      // the graduate year starts the term after the last undergraduate semester
+      ...(s.accelerated ? { accelerated: { programId: s.accelerated, gradStartStrm: nextTerm(finishStrm(s), false) } } : {}),
     },
   };
 }

@@ -10,6 +10,7 @@ export const SCHOOLS: Record<string, { name: string; short: string }> = {
   khc: { name: "Kilachand Honors College", short: "KHC" },
   met: { name: "Metropolitan College", short: "MET" },
   questrom: { name: "Questrom School of Business", short: "Questrom" },
+  rotc: { name: "Reserve Officers' Training Corps", short: "ROTC" },
   sar: { name: "Sargent College of Health & Rehabilitation Sciences", short: "Sargent" },
   sha: { name: "School of Hospitality Administration", short: "SHA" },
   wheelock: { name: "Wheelock College of Education & Human Development", short: "Wheelock" },
@@ -44,5 +45,8 @@ export function shortProgramName(name: string): string {
   return name
     .replace(/^(BA|BS|BSBA|BFA|BM|BLS|BAS)\s+in\s+/i, "")
     .replace(/^(Bachelor of [A-Za-z ]+?|Minor)\s+in\s+/i, "")
+    // "Finance Concentration (Bachelor of Science in Business Administration (BSBA))" -> "Finance Concentration"
+    .replace(/\s*\((?:Bachelor|BA|BS|BSBA|BFA|BM)\b[^()]*(?:\([^()]*\)[^()]*)*\)\s*$/, "")
+    .replace(/^the\s+(?=[A-Z])/, "")
     .trim();
 }

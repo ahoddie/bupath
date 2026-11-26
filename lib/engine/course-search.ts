@@ -391,7 +391,11 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
     if (!allowed) return { hits: [], total: 0, ms: 0 };
     const pool: number[] = [];
     for (let d = 0; d < N; d++) if (allowed[d] && !idx.docs[d].hidden) pool.push(d);
-    pool.sort((a, b) => idx.docs[b].boost - idx.docs[a].boost || idx.docs[a].course.code.localeCompare(idx.docs[b].course.code));
+    // with nothing typed there is nothing to rank by, so the list reads like the Bulletin: school, department, then course number
+    pool.sort((a, b) => {
+      const x = idx.docs[a], y = idx.docs[b];
+      return x.dept.localeCompare(y.dept) || x.num.localeCompare(y.num, "en", { numeric: true }) || x.course.code.localeCompare(y.course.code);
+    });
     return {
       hits: pool.slice(offset, offset + limit).map((d) => ({ code: idx.docs[d].course.code, score: idx.docs[d].boost, titleMatches: [], codeMatch: false })),
       total: pool.length,

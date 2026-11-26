@@ -41,7 +41,7 @@ export function ExportView() {
   }
 
   return (
-    <div className="page">
+    <div className="page x-page">
       <div className="page-h"><h1 className="h1">Export</h1></div>
       <div className="x-grid">
         <Workbook sheets={sheets} />
