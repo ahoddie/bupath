@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { HomeView } from "../components/bupath/home-view";
 
 export default function Home() {
-  redirect("/my-semester");
+  return <HomeView />;
 }
