@@ -1,7 +1,8 @@
 /**
  * Plans the combination sweep caught, on the scraped catalog: a junior transfer
  * keeps a corequisite beside the course that needs it, and a heavy plan past
- * its target still gets every requirement a term.
+ * its target still gets every requirement a term, and a corequisite placed
+ * beside its course still follows its own prerequisites.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -20,11 +21,11 @@ const juniorTransfer: CourseRecord[] = Array.from({ length: 16 }, (_, k) => ({
   credits: 4,
 }));
 
-const request = (college: string, majors: string[], minors: string[] = [], summer = false): StudentRequest => ({
+const request = (college: string, majors: string[], minors: string[] = [], summer = false, history = juniorTransfer): StudentRequest => ({
   now: "2268",
   student: {
     entryStrm: "2278",
-    history: juniorTransfer,
+    history,
     prefs: { load: 4, summer, useAP: true, abroadTerms: [], graduationTargetYears: 4, mustTake: [], locked: [] },
     selection: { catalogYear: "2026-2027", college, majors: majors.map((programId) => ({ programId })), minors },
   },
@@ -46,5 +47,10 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("plans from the 
   it("plans every requirement for a transfer with a major and two minors past the target", () => {
     const r = runPlan(data, request("sar", ["sar-bs-human-physiology"], ["cfa-minor-theatre-arts", "questrom-minor-business-administration-and-management"]));
     expect(r.issues.filter((i) => i.code === "REQUIREMENT_UNPLANNED")).toEqual([]);
+  });
+
+  it("puts ENG EK 210 before ENG ME 358 when ME 358 comes along as the corequisite of ENG ME 360", () => {
+    const r = runPlan(data, request("eng", ["eng-bs-mechanical-engineering", "eng-bs-computer-engineering"], [], false, juniorTransfer.slice(0, 8)));
+    expect(r.issues.filter((i) => i.code === "PREREQ_ORDER")).toEqual([]);
   });
 });

@@ -1036,7 +1036,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
     termAllows(t, code) &&
     // summer holds courses that actually run in summer
     (t.kind !== "summer" || [code, ...group].every((g) => offering(g, t.strm).probability >= 0.2)) &&
-    prereqOk(code, t.strm) &&
+    // a corequisite placed alongside needs its own prerequisites met too (ME 358 with ME 360)
+    [code, ...group].every((g) => prereqOk(g, t.strm)) &&
     coreqOk(code, t) &&
     (!needRoom || hasRoom(t, group)) &&
     (!tier.timing || timingOk(code, t)) &&
