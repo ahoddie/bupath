@@ -86,7 +86,7 @@ npm test
 
 `lib/engine/__tests__/older-bulletins.real.test.ts` checks that each older Bulletin year resolves its own programs and layers, and plans 40 majors across schools from every year.
 
-The browser tests in `e2e/` walk through the main flows in Playwright: a new student's plan, five courses a semester, a major with a minor, moving a course, a returning visit, Start over, Progress, Courses, all three exports, every study abroad program and honors in the major.
+The browser tests in `e2e/` walk through the main flows in Playwright: a new student's plan, five courses a semester, a major with a minor, moving a course, a returning visit, Start over, Progress, Courses, all three exports, every study abroad program, honors in the major and a plan under an older Bulletin.
 
 ```bash
 npm run e2e
