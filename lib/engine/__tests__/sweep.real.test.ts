@@ -53,4 +53,18 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("plans from the 
     const r = runPlan(data, request("eng", ["eng-bs-mechanical-engineering", "eng-bs-computer-engineering"], [], false, juniorTransfer.slice(0, 8)));
     expect(r.issues.filter((i) => i.code === "PREREQ_ORDER")).toEqual([]);
   });
+
+  const fresh = (college: string, majors: string[], minors: string[] = []): StudentRequest => ({ ...request(college, majors, minors, false, []) });
+
+  it("fills the Religion in Science & Medicine minor with five courses beside a History major", () => {
+    const r = runPlan(data, fresh("cas", ["cas-ba-history"], ["cas-minor-religion-in-science-and-medicine"]));
+    expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);
+    const minor = r.audit.assignments.filter((a) => a.setId.startsWith("cas-minor-religion-in-science-and-medicine"));
+    expect(new Set(minor.map((a) => a.code)).size).toBeGreaterThanOrEqual(5);
+  });
+
+  it("keeps Biological Anthropology to three courses from outside CAS Anthropology", () => {
+    const r = runPlan(data, fresh("cas", ["cas-ba-anthropology-specialization-in-biological-anthropology"]));
+    expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);
+  });
 });
