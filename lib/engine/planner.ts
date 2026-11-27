@@ -23,7 +23,7 @@ import { codesMatching } from "./catalog-index";
 import { LANGUAGE_DEPTS } from "./timing";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
-import { CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, cgsTermFor, degreeTarget, degreeTerms, isCgsSet } from "./cgs";
+import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, cgsTermFor, degreeTarget, degreeTerms, isCgsSet } from "./cgs";
 import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
 import { isSummer, nextTerm, parseStrm, termLabel } from "./terms";
 import {
@@ -39,6 +39,7 @@ import {
   rulesFor,
   sameDeptLowerFirst,
   timingFromBulletin,
+  maxYearFor,
   yearOfStudy,
   type MixCategory,
   type MixTable,
@@ -263,8 +264,18 @@ export function planDegree(input: PlannerInput): PlannerResult {
     plan.terms[0].items = plan.terms[0].items.filter((i) => !chosen.get(i.code!)?.graduate);
     return buildPool(student.history, plan, catalog, { useAP: prefs.useAP, gradStartStrm: gradStart });
   };
-  const runAudit = (): AuditResult =>
-    audit({ catalog, sets: student.programs, pool: poolNow(), accelerated: student.accelerated });
+  // the audit before placement depends only on the chosen courses: the same choice reuses its audit
+  const auditMemo = new Map<string, AuditResult>();
+  const runAudit = (): AuditResult => {
+    const key = [...chosen.values()].map((w) => (w.graduate ? "g:" : "") + w.code).sort().join("|");
+    let a = auditMemo.get(key);
+    if (!a) {
+      if (auditMemo.size > 64) auditMemo.clear();
+      a = audit({ catalog, sets: student.programs, pool: poolNow(), accelerated: student.accelerated });
+      auditMemo.set(key, a);
+    }
+    return a;
+  };
 
   const bestProb = (code: string) => {
     let best = 0;
@@ -410,6 +421,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
     return best.map((code) => ({ code, slots: covers.get(code)!.map((i) => slots[i]) }));
   };
 
+  const majorsTimed = (code: string) =>
+    !interestDepts.has(code.slice(0, 6)) && rulesFor(code, timing, catalog, home).some((r) => !LEVEL_RULE_IDS.has(r.id) && r.kind === "year_window");
   const candidatesFor = (slot: OpenSlot, allOpen: OpenSlot[]): string[] => {
     const named = slot.namedOptions;
     const gradOk = slot.filters.some((f) => (f.min_number ?? 0) >= 500);
@@ -420,11 +433,14 @@ export function planDegree(input: PlannerInput): PlannerResult {
     const fromFilters = gradOk ? matching : lower.length >= Math.max(1, slot.missingCourses) * 2 ? lower : matching.filter((code) => catalog.get(code)!.level < 600);
     const fits = [...new Set([...named, ...fromFilters])].filter(
       (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable) && !hasEquivalent(code) && !catalog.get(code)?.abroadOnly && !programOnly(code) &&
+        // a schedule variant ("CAS BI 315S", a summer section) stands in for its home course only when the list names it
+        (named.includes(code) || baseOf(code) === code || !catalog.has(baseOf(code))) &&
         // a CGS core course (103, 104, 201, 202) runs in its own core term: only the student's own core takes one
         !(cgsCal && cgsTermFor(code, cgsCal) && !coreCodes.has(code)),
     );
     // a Hub unit starts no new language: one the student already studies, or a course outside the languages
-    const outsideLanguages = slot.layer === "hub" ? fits.filter((code) => !isLanguageCourse(code) || studiesLanguage(code)) : fits;
+    // and takes no course the Bulletin times for its own majors ("a workshop for majors, sophomore year")
+    const outsideLanguages = slot.layer === "hub" ? fits.filter((code) => named.includes(code) || ((!isLanguageCourse(code) || studiesLanguage(code)) && !majorsTimed(code))) : fits;
     const all = outsideLanguages.length >= Math.max(1, slot.missingCourses) ? outsideLanguages : fits;
     // a course picked for the student runs at least half the time; a slot with too few such courses keeps them all
     const likely = all.filter((code) => bestProb(code) >= AUTO_PICK_MIN);
@@ -669,7 +685,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const mix = mixFor(prefs.load, home, input.options?.mix ?? DEFAULT_MIX);
   const lastYear = finalYear(student);
   const fall1 = firstFall(student.entryStrm);
-  const yearOf = (strm: Strm) => yearOfStudy(student.entryStrm, strm);
+  const yearOf = (strm: Strm) => yearOfStudy(student.entryStrm, strm, !!student.cgs);
 
   // mix category of each course: what it counts toward in an audit of the whole selection
   const layerOf = new Map(student.programs.map((p) => [p.id, p.layer]));
@@ -747,7 +763,10 @@ export function planDegree(input: PlannerInput): PlannerResult {
       if (p && seqKey(c) === seqKey(code) && p.numeric < me.numeric && ruleMatchesCode(rule, c)) cands.push({ code: c, strm, n: p.numeric });
     }
     cands.sort((a, b) => b.n - a.n);
-    return cands[0] ?? null;
+    // the course right before it is the one its prerequisites name: a culture course (CAS LG 235) follows none
+    const named = [...coursesNamed(catalog.get(code)?.prerequisites ?? null)];
+    const linked = cands.filter((x) => named.some((n) => sameCourse(n, x.code, catalog)));
+    return linked[0] ?? null;
   };
   /** Courses with a first-year timing rule (first fall, year 1, WR 15x after the seminar). */
   const earlyMemo = new Map<string, boolean>();
@@ -770,9 +789,10 @@ export function planDegree(input: PlannerInput): PlannerResult {
     for (const r of rulesOf(code)) {
       if (!levels && LEVEL_RULE_IDS.has(r.id)) continue;
       const y = yearOf(t.strm);
-      if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (r.maxYear != null && y > r.maxYear))) {
+      const maxYear = maxYearFor(r, code, !!student.cgs);
+      if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (maxYear != null && y > maxYear))) {
         // a window already behind the student cannot be met; take the earliest term instead
-        if (r.maxYear != null && yearOf(input.startStrm) > r.maxYear) continue;
+        if (maxYear != null && yearOf(input.startStrm) > maxYear) continue;
         return false;
       }
       if (r.kind === "first_fall" && t.strm !== fall1 && fall1 >= input.startStrm) return false;
@@ -978,16 +998,21 @@ export function planDegree(input: PlannerInput): PlannerResult {
     }
   };
 
+  const FAIR_CHANCE = 0.3;
   interface Tier {
     timing: boolean;
     cap: boolean;
     slack: boolean;
     threshold: boolean;
+    /** a fair chance (30%) is enough */
+    fair?: boolean;
   }
   const TIERS: Tier[] = [
     { timing: true, cap: true, slack: true, threshold: true },
     { timing: true, cap: true, slack: false, threshold: true },
     { timing: true, cap: false, slack: false, threshold: true },
+    // keeping the year (a 500-level course from year 3) beats a surer offering in the wrong year
+    { timing: true, cap: false, slack: false, threshold: true, fair: true },
     { timing: false, cap: false, slack: false, threshold: true },
     // a course that never clears the threshold still keeps its timing (a spring-only intro course stays early)
     { timing: true, cap: false, slack: false, threshold: false },
@@ -1014,7 +1039,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
     (!tier.timing || timingOk(code, t)) &&
     (!tier.cap || capOk(code, t)) &&
     (!tier.slack || slackOk(code, t)) &&
-    (!tier.threshold || [code, ...group].every((g) => offering(g, t.strm).probability >= threshold));
+    (!tier.threshold || [code, ...group].every((g) => offering(g, t.strm).probability >= (tier.fair ? Math.min(threshold, FAIR_CHANCE) : threshold)));
 
   const place = (code: string, depth = 0): void => {
     if (placedAt.has(code) || depth > 20) return;
@@ -1046,9 +1071,12 @@ export function planDegree(input: PlannerInput): PlannerResult {
       // an intro course may also take the place of an upper-level course with nothing waiting on it
       const levelOf = (c: string) => parseCode(c)?.numeric ?? 0;
       const introSwap = (c: string) => levelOf(code) < 200 && levelOf(c) >= 300 && !(height.get(c) ?? 0) && !coreqHolders(c).length;
+      // a course with a Bulletin timing rule ("in the final year") may take the place of one with none
+      const timed = (c: string) => rulesOf(c).some((r) => !LEVEL_RULE_IDS.has(r.id));
+      const timedSwap = (c: string) => timed(code) && !timed(c) && !coreqHolders(c).length;
       const movable = t.items
         .filter((i) => i.code && !i.locked && chosen.has(i.code) && !coreCodes.has(i.code) && !coreqOf(i.code).length &&
-          (chosen.get(i.code)!.rank >= w.rank || introSwap(i.code)))
+          (chosen.get(i.code)!.rank >= w.rank || introSwap(i.code) || timedSwap(i.code)))
         .sort((a, b) => (chosen.get(b.code!)!.rank - chosen.get(a.code!)!.rank) || a.code!.localeCompare(b.code!));
       for (const m of movable) {
         const mc = m.code!;
@@ -1104,7 +1132,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
         flags.push({ code: "TIMING_RELAXED", courses: [code], strm: t.strm, reason: `${code} could not follow its timing rule (${rs}); placed in ${termLabel(t.strm)}` });
         extra += " Placed outside its usual timing to make room.";
       }
-      if (!tier.threshold && offering(code, t.strm).probability < threshold) {
+      if ((!tier.threshold || tier.fair) && offering(code, t.strm).probability < threshold) {
         const p = offering(code, t.strm);
         flags.push({
           code: "LOW_OFFERING_PROBABILITY",
@@ -1340,6 +1368,40 @@ export function planDegree(input: PlannerInput): PlannerResult {
     }
   }
 
+  // moving courses between regular terms to make room, every term staying inside its rules
+  const regular = () => terms.filter((t) => t.strm <= target && stretchable(t));
+  const dependentsOk = (c: string) => dependents(c).every((d) => !placedAt.has(d) || prereqOk(d, placedAt.get(d)!));
+  const movable = (c: string | null | undefined): c is string =>
+    !!c && chosen.has(c) && !catalog.get(c)?.repeatable && !lockedCodes.has(c) && !chosen.get(c)!.graduate && !coreqOf(c).length && !coreqHolders(c).length && !coreCodes.has(c);
+  const repaired = new Set<string>();
+  // place `code` in a regular term, moving up to `depth` courses along a chain to make room
+  let budget = 4000;
+  const tryPlace = (code: string, depth: number, exclude: Set<TermSlot>, minProb = threshold): boolean => {
+    const opts = regular().filter((t) => !exclude.has(t) && prereqOk(code, t.strm) && timingOk(code, t) && offering(code, t.strm).probability >= minProb);
+    const direct = opts.find((t) => hasRoom(t, [code]));
+    if (direct) {
+      putIn(direct, code, describe(code, direct, offering(code, direct.strm)), offering(code, direct.strm).probability);
+      return true;
+    }
+    if (depth <= 0) return false;
+    for (const u of opts)
+      for (const m of [...u.items]) {
+        if (--budget < 0) return false;
+        const mc = m.code;
+        if (!movable(mc) || mc === code) continue;
+        removeFrom(mc);
+        if (hasRoom(u, [code]) && tryPlace(mc, depth - 1, new Set([...exclude, u]))) {
+          if (dependentsOk(mc)) {
+            putIn(u, code, describe(code, u, offering(code, u.strm)), offering(code, u.strm).probability);
+            return true;
+          }
+          removeFrom(mc);
+        }
+        putIn(u, mc, m.reason, m.probability ?? 0);
+      }
+    return false;
+  };
+
   // repeats: a requirement that lists one repeatable course for several terms ("Production (2 terms)")
   // takes a copy in each following regular term with room
   {
@@ -1350,18 +1412,43 @@ export function planDegree(input: PlannerInput): PlannerResult {
         if (o.unresolved || o.missingCourses <= 0) continue;
         const c = [...placedAt.keys()].find((x) => catalog.get(x)?.repeatable && o.accepts(x));
         if (!c) continue;
-        let need = o.missingCourses;
+        // a list counted in credits ("3 units") takes as many copies as the credits need
+        const byCredits = o.namedOptions.length === 1 && !o.filters.length;
+        let need = byCredits ? Math.ceil(o.missingCredits / Math.max(1, cr(c))) : o.missingCourses;
         // later terms first; then earlier ones the prerequisites already allow
         const first = placedAt.get(c)!;
         const order = terms
           .filter(stretchable)
           .sort((x, y) => (x.strm > first) !== (y.strm > first) ? (x.strm > first ? -1 : 1) : x.strm > first ? x.strm.localeCompare(y.strm) : y.strm.localeCompare(x.strm));
-        for (const t of order) {
-          if (need <= 0) break;
-          if (t.items.some((i) => i.code === c) || !hasRoom(t, [c])) continue;
-          if (t.strm < first && (!prereqOk(c, t.strm) || !timingOk(c, t, false))) continue;
-          const p = offering(c, t.strm).probability;
-          t.items.push({ code: c, credits: cr(c), for: [{ setId: s.setId, path: o.path }], probability: p, reason: `Taken again: ${o.label}.` });
+        // a term with room comes first; a full one makes room by moving one of its courses to another term
+        const roomFor = (t: TermSlot): boolean => {
+          if (hasRoom(t, [c])) return true;
+          if (t.kind !== "regular" || t.strm > target) return false;
+          for (const m of [...t.items]) {
+            const mc = m.code;
+            if (!movable(mc) || catalog.get(mc)?.repeatable) continue;
+            removeFrom(mc);
+            budget = 600;
+            if (hasRoom(t, [c]) && tryPlace(mc, 2, new Set([t])) && dependentsOk(mc)) return true;
+            if (placedAt.has(mc)) removeFrom(mc);
+            putIn(t, mc, m.reason, m.probability ?? 0);
+          }
+          return false;
+        };
+        const allowed = (t: TermSlot) => !t.items.some((i) => i.code === c) && (t.strm > first || (prereqOk(c, t.strm) && timingOk(c, t, false)));
+        for (const pass of [false, true])
+          for (const t of order) {
+            if (need <= 0) break;
+            if (!allowed(t) || !(pass ? roomFor(t) : hasRoom(t, [c]))) continue;
+            const p = offering(c, t.strm).probability;
+            t.items.push({ code: c, credits: cr(c), for: [{ setId: s.setId, path: o.path }], probability: p, reason: `Taken again: ${o.label}.` });
+            need -= 1;
+          }
+        // a plan with no room left takes the rest in an added term, so the requirement is planned in full
+        while (need > 0) {
+          const t = terms.find((x) => x.kind === "extra" && !x.items.some((i) => i.code === c) && hasRoom(x, [c])) ?? addExtraTerm();
+          if (!t) break;
+          t.items.push({ code: c, credits: cr(c), for: [{ setId: s.setId, path: o.path }], probability: offering(c, t.strm).probability, reason: `Taken again: ${o.label}.` });
           need -= 1;
         }
       }
@@ -1370,46 +1457,32 @@ export function planDegree(input: PlannerInput): PlannerResult {
   // added terms: a course past the target moves into a regular term, and when that term is full,
   // one of its courses moves to another regular term with room (every term stays inside its rules)
   {
-    const regular = () => terms.filter((t) => t.strm <= target && stretchable(t));
-    const ok = (c: string, t: TermSlot) => prereqOk(c, t.strm) && timingOk(c, t) && offering(c, t.strm).probability >= threshold;
-    const dependentsOk = (c: string) => dependents(c).every((d) => !placedAt.has(d) || prereqOk(d, placedAt.get(d)!));
-    const movable = (c: string | null | undefined): c is string =>
-      !!c && chosen.has(c) && !lockedCodes.has(c) && !chosen.get(c)!.graduate && !coreqOf(c).length && !coreqHolders(c).length && !coreCodes.has(c);
-    const repaired = new Set<string>();
-    // place `code` in a regular term, moving up to `depth` courses along a chain to make room
-    let budget = 4000;
-    const tryPlace = (code: string, depth: number, exclude: Set<TermSlot>): boolean => {
-      const opts = regular().filter((t) => !exclude.has(t) && ok(code, t));
-      const direct = opts.find((t) => hasRoom(t, [code]));
-      if (direct) {
-        putIn(direct, code, describe(code, direct, offering(code, direct.strm)), offering(code, direct.strm).probability);
-        return true;
-      }
-      if (depth <= 0) return false;
-      for (const u of opts)
-        for (const m of [...u.items]) {
-          if (--budget < 0) return false;
-          const mc = m.code;
-          if (!movable(mc) || mc === code) continue;
-          removeFrom(mc);
-          if (hasRoom(u, [code]) && tryPlace(mc, depth - 1, new Set([...exclude, u]))) {
-            if (dependentsOk(mc)) {
-              putIn(u, code, describe(code, u, offering(code, u.strm)), offering(code, u.strm).probability);
-              return true;
-            }
-            removeFrom(mc);
-          }
-          putIn(u, mc, m.reason, m.probability ?? 0);
-        }
-      return false;
-    };
+    // the search shares one budget across the added terms: a plan far over its terms stops early
+    let total = 12000;
     for (const lt of terms.filter((t) => t.kind === "extra").sort((a, b) => b.strm.localeCompare(a.strm)))
       for (const it of [...lt.items]) {
-        if (!movable(it.code)) continue;
+        if (!movable(it.code) || total <= 0) continue;
         removeFrom(it.code);
-        budget = 4000;
-        if (tryPlace(it.code, 4, new Set())) repaired.add(it.code);
+        budget = Math.min(4000, total);
+        const ok = tryPlace(it.code, 4, new Set());
+        total -= Math.min(4000, total) - Math.max(0, budget);
+        if (ok) repaired.add(it.code);
         else putIn(lt, it.code, it.reason, it.probability ?? 0);
+      }
+    // a course outside its Bulletin timing ("in the final year", "in year 1") gets another try at a term that fits,
+    // moving other courses along a chain to make room
+    for (const t of [...terms])
+      for (const it of [...t.items]) {
+        const code = it.code;
+        if (!movable(code) || timingOk(code, t) || !rulesOf(code).some((r) => !LEVEL_RULE_IDS.has(r.id))) continue;
+        removeFrom(code);
+        budget = 4000;
+        // its timing matters more than a sure offering: a term in its window at a fair chance will do
+        if (tryPlace(code, 4, new Set(), Math.min(threshold, FAIR_CHANCE))) {
+          const at = termOf(placedAt.get(code)!);
+          for (let i = flags.length - 1; i >= 0; i--) if (flags[i].code === "TIMING_RELAXED" && flags[i].courses.includes(code)) flags.splice(i, 1);
+          if (at) repaired.add(code);
+        } else putIn(t, code, it.reason, it.probability ?? 0);
       }
     // an added term left empty goes away, with the notes about it
     for (let i = terms.length - 1; i >= 0; i--)
@@ -1418,6 +1491,24 @@ export function planDegree(input: PlannerInput): PlannerResult {
       const f = flags[i];
       if ((f.code === "PAST_TARGET" || f.code === "LOW_OFFERING_PROBABILITY") && f.courses.length && f.courses.every((c) => repaired.has(c))) flags.splice(i, 1);
     }
+  }
+
+  // a pick the audit of the placed plan counts nowhere, that no placed course needs, only adds a course: drop it
+  {
+    const placedPool = (): Plan => ({ terms: allTerms().map((t) => ({ strm: t.strm, label: "", kind: t.kind, items: t.items.map((i) => ({ ...i })) })), flags: [], graduationStrm: null, targetGraduationStrm: target });
+    const a = audit({ catalog, sets: student.programs, pool: buildPool(student.history, placedPool(), catalog, { useAP: prefs.useAP, gradStartStrm: gradStart }), accelerated: student.accelerated });
+    const used = new Set(a.assignments.map((x) => x.code));
+    for (const t of terms)
+      for (const it of [...t.items]) {
+        const c = it.code;
+        const w = c ? chosen.get(c) : undefined;
+        if (!c || !w || used.has(c) || w.rank <= 0 || !w.for.length || w.graduate || lockedCodes.has(c) || coreCodes.has(c) || catalog.get(c)?.repeatable) continue;
+        if (dependents(c).some((d) => placedAt.has(d)) || coreqHolders(c).length) continue;
+        removeFrom(c);
+        chosen.delete(c);
+      }
+    for (let i = terms.length - 1; i >= 0; i--)
+      if (terms[i].kind === "extra" && !terms[i].items.length && !terms.slice(i + 1).some((t) => t.items.length)) terms.splice(i, 1);
   }
 
   // ------------------------------------------------------------ 3. fill
@@ -1504,6 +1595,43 @@ export function planDegree(input: PlannerInput): PlannerResult {
       target.items[target.items.length - 1].for = item.for;
       target.items[target.items.length - 1].reason = describe(c, target, offering(c, target.strm));
       from.items.push(ph);
+    }
+  }
+
+  // a course that needs standing ("senior standing") has the credits for it by its term:
+  // earlier terms with room take a free elective until it does
+  for (const t of ugTerms())
+    for (const it of t.items) {
+      const tree = it.code ? coursePath(catalog.get(it.code)?.prerequisites) : null;
+      if (!tree || !JSON.stringify(tree).includes("standing")) continue;
+      const met = () => {
+        const before = history.filter((r) => !r.strm || r.strm < t.strm);
+        const done = new Set([...before.map((r) => r.code), ...ugTerms().filter((u) => u.strm < t.strm).flatMap((u) => u.items.map((i) => i.code ?? ""))]);
+        const credits = before.reduce((x, r) => x + creditsOf(r.code, catalog, r.credits), 0) + ugTerms().filter((u) => u.strm < t.strm).reduce((x, u) => x + creditsIn(u), 0);
+        return evalPrereq(tree, { catalog, done, creditsEarned: credits }).met;
+      };
+      while (!met()) {
+        // a full course where one fits, else a short one (a credit or two is often all that is missing)
+        const pick = [cpc, 2, 1]
+          .map((n) => ({ n, u: regularUg().find((x) => x.strm < t.strm && (n < FULL_SIZE || countIn(x) < stdCourses(x)) && creditsIn(x) + n <= (n < FULL_SIZE ? x.maxCredits : stdCredits(x))) }))
+          .find((x) => x.u);
+        if (!pick) break;
+        addPlaceholder(pick.u!, "Free elective", pick.n, `Brings your credits to the standing ${it.code} needs.`);
+      }
+    }
+
+  // CGS students continue into their degree school with 63 units: the core terms with room take a free elective until they do
+  if (cgsCal) {
+    const core = [cgsCal.spring1, cgsCal.summer, cgsCal.fall2, cgsCal.spring2];
+    const coreUnits = () =>
+      history.filter((r) => r.strm && r.strm <= cgsCal.spring2).reduce((x, r) => x + creditsOf(r.code, catalog, r.credits), 0) +
+      ugTerms().filter((u) => core.includes(u.strm)).reduce((x, u) => x + creditsIn(u), 0);
+    while (coreUnits() < CGS_CONTINUATION_UNITS) {
+      // a short course when only a few units are missing
+      const need = Math.min(cpc, CGS_CONTINUATION_UNITS - coreUnits());
+      const u = ugTerms().find((x) => x.kind === "regular" && core.includes(x.strm) && x.strm >= input.startStrm && creditsIn(x) + need <= x.maxCredits && (need < FULL_SIZE || countIn(x) < x.maxCourses));
+      if (!u) break;
+      addPlaceholder(u, "Free elective", need, `Brings your CGS units to the ${CGS_CONTINUATION_UNITS} you need to continue.`);
     }
   }
 

@@ -245,7 +245,8 @@ function withoutSelf(node: RuleNode | null, code: string): RuleNode | null {
  *   fourth-semester course (CAS LF 350 after CAS LF 212), as the Bulletin's
  *   "Level 1 Advanced course or equivalent" lines say in words;
  * - a lettered abroad section (CAS LF 343E) that never runs on a US campus is abroad only;
- * - a course a program lists in several terms is repeatable.
+ * - a prerequisite that did not parse but names a class standing ("Restricted to Juniors and Seniors") needs that standing;
+ * - a course a program lists in several terms, or for more credits than one term carries, is repeatable.
  */
 export function fillCatalogGaps(catalog: ReadonlyMap<string, Course>, sections: SectionRow[], trees: (RuleNode | null)[] = []): void {
   // a course a program of study lists in several terms ("CFA TH 339 Production (2 terms)") repeats
@@ -258,6 +259,11 @@ export function fillCatalogGaps(catalog: ReadonlyMap<string, Course>, sections: 
         if (c) c.repeatable = true;
       }
     }
+    // "Performance and Repertory: 3 units of CFA DA 400" at 1 unit a term asks for the course again
+    if (n.type === "credits_from" && n.children.length === 1 && n.children[0].type === "course") {
+      const c = catalog.get(n.children[0].course);
+      if (c && (c.credits ?? 0) > 0 && n.credits > c.credits) c.repeatable = true;
+    }
     if ("children" in n && Array.isArray(n.children)) n.children.forEach(walk);
   };
   trees.forEach(walk);
@@ -266,6 +272,11 @@ export function fillCatalogGaps(catalog: ReadonlyMap<string, Course>, sections: 
     const p = parseCode(c.code);
     if (!p) continue;
     if (/\d{3}E$/.test(c.code) && p.school !== "CGS" && !home.has(c.code)) c.abroadOnly = true;
+    // "junior or senior standing", "Restricted to Juniors and Seniors" in a prerequisite that did not parse
+    if (!c.prerequisites && c.prerequisitesRaw) {
+      const m = /\b(sophomore|junior|senior)s?\b/i.exec(c.prerequisitesRaw);
+      if (m) c.prerequisites = { type: "condition", condition: "standing", value: m[1].toLowerCase() };
+    }
     if (LANGUAGE_DEPTS.includes(p.dept) && p.numeric > 212 && p.numeric < 500 && !c.prerequisites) {
       const fourth = `${p.school} ${p.dept} 212`;
       if (catalog.has(fourth)) c.prerequisites = { type: "course", course: fourth };

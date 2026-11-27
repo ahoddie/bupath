@@ -48,7 +48,11 @@ file's `rule_tree` or a course's `prerequisites` loads unchanged. Node types:
 `adapters.ts` maps the scrape's snake_case rows to engine types:
 `courseFromRow` (courses), `offeringHistoryFromSections` (sections + terms),
 `requirementSetFromProgram` / `requirementSetFromRow` (programs and
-requirement sets, with their policies), `abroadProgramFromRow`.
+requirement sets, with their policies), `abroadProgramFromRow`. `fillCatalogGaps` marks a course repeatable when a program lists it for
+several terms or for more credits than one term carries, and reads a class
+standing ("Restricted to Juniors and Seniors") from a prerequisite that did not
+parse. A schedule variant such as CAS BI 315S stands in for its home course
+only where a requirement names it.
 
 ## types.ts
 
@@ -97,7 +101,9 @@ How courses are assigned:
    solver finds the assignment covering the most credits (fewest unmet). This
    is optimal where a greedy pass is not: if slot A takes 111 or 112 and slot
    B only 111, it puts 112 in A. Completed courses are preferred over
-   in-progress over planned.
+   in-progress over planned. On a tie, a slot that names fewer courses takes
+   the course first, so a required course goes to its own line before a list
+   that also names it.
 3. Choices between structured branches (one of several sequences) are
    enumerated, and the alternative with the fewest unmet credits wins (ties:
    fewer unreadable credits, fewer missing courses, more completed courses).
@@ -269,9 +275,11 @@ returns `{ plan, audit }`.
      or before, a lower-level course in its department.
    - **Relaxing:** when no term passes, constraints are dropped one at a
      time in this order: chain slack, the major cap (`MAJOR_CAP_RELAXED`),
-     timing (`TIMING_RELAXED`), then the threshold
+     the threshold down to a fair chance (0.3) with timing kept, timing
+     (`TIMING_RELAXED`), then the threshold
      (`LOW_OFFERING_PROBABILITY`). Before relaxing, a swap with a course
-     that can move to another fitting term is tried, re-flowing that
+     that can move to another fitting term is tried (a course with a Bulletin
+     timing rule may displace one with none), re-flowing that
      course's dependents; CGS core courses stay in their terms. If nothing
      fits, a term past the target opens (`PAST_TARGET`). Graduate-set
      courses of a 4+1 go in the linked graduate year.
@@ -281,13 +289,23 @@ returns `{ plan, audit }`.
      tries a regular term again, moving up to four other courses along a
      chain to make room (every move keeps prerequisites, timing and the
      offering threshold). An added term left empty goes away with its notes.
-   - **Repeats.** A course a program lists for several terms takes its next
-     copy in a regular or added term with room.
+   - **Repeats.** A course a program lists for several terms, or for more
+     credits than one term carries ("3 units of CFA DA 400"), takes its next
+     copy in a term with room, moving one course out of a full term if it
+     must, and in an added term when the plan has no room left.
+   - **Timing repair.** A course outside its Bulletin timing tries a term in
+     its window at a fair chance or better, moving up to four courses along a
+     chain.
+   - **Unused picks.** A pick the audit of the placed plan counts nowhere,
+     that no placed course needs, is dropped before fill.
 3. **Fill.** Abroad terms get a coursework placeholder for the program's
    credits; free electives fill terms toward 128, each in the term with the
    fewest elective-or-minor courses (then the fewest courses, then the
    earliest), so they spread out instead of piling up at the end; every fall
-   and spring term up to graduation is topped up to full time.
+   and spring term up to graduation is topped up to full time. A course that
+   needs junior or senior standing gets free electives before it until the
+   credits reach that standing, and a CGS plan's core terms take free
+   electives (short ones for a small gap) until the core years reach 63 units.
 
 Every item's `reason` is one short sentence on why it sits in that term,
 since the audit already says which requirements it counts toward. In order
@@ -304,8 +322,12 @@ with the same title (CS 411 and CS 411E) counts as the same course.
 ## timing.ts — pacing and term mix
 
 Year of study counts from the entry term; summer closes the academic year, so
-entering Fall 2026, Fall 2026 through Summer 2027 are year 1. The final year is
-the year of the target graduation term.
+entering Fall 2026, Fall 2026 through Summer 2027 are year 1. A spring entrant
+counts by terms instead: their first spring and fall are year 1. CGS keeps the
+academic year, and for CGS students a sophomore-year rule outside the core
+moves to year 3, when the major starts. The final year is the year of the
+target graduation term; a plan that runs late keeps senior-year courses in its
+own last year.
 
 **Timing table** (`DEFAULT_TIMING`, replaceable with `options.timing`). Each
 row matches courses by code, pattern filter or title, can be limited to
@@ -316,7 +338,7 @@ schools, and names the validator issue it raises:
 | first-year writing | CAS WR 111/112/120, any FYW course | year 1 | `FIRST_YEAR_WRITING_LATE` (error) |
 | first-year experience | FY 101 | the first fall | `FIRST_YEAR_EXPERIENCE_NOT_FIRST_FALL` (warning) |
 | second-year writing | CAS WR 150–159 | year 2 | `SECOND_YEAR_WRITING_OFF_YEAR` (warning) |
-| language sequence | World Languages 1xx–2xx (LF, LS, LG, …) | consecutive fall/spring terms | `LANGUAGE_SEQUENCE_GAP` (warning) |
+| language sequence | World Languages 1xx–2xx (LF, LS, LG, …), each after the course its prerequisites name; culture courses taught in English stay out | consecutive fall/spring terms | `LANGUAGE_SEQUENCE_GAP` (warning) |
 | capstone | titles with capstone, thesis, senior seminar/project/design/portfolio | final year | `CAPSTONE_BEFORE_FINAL_YEAR` (warning) |
 | level order | same school and department | lower level first | `LEVEL_ORDER` (info) |
 
@@ -542,7 +564,7 @@ student as the app stores it:
 | `plan` | student (+ `startStrm`, `options`) | `requirements`, `plan`, its `audit`, and `validatePlan` issues |
 | `check-plan` | student + `plan` | `validatePlan` issues for an edited plan |
 | `offerings` | `{ courses, terms? }` | predictions from the offering table (at most 2,000 course-term pairs) |
-| `late-options` | student | ways to finish sooner when the plan runs late: summer, a fifth course, overload, no gap semester, each with its graduation term |
+| `late-options` | student | ways to finish sooner when the plan runs late: summer, a fifth course, no gap semester, or summer and a fifth course together when neither alone is on time, each with its graduation term |
 | `hub-alternatives` | student + `plan`, `code`, `strm` | for a course that counts only toward the HUB: courses with the same units, at least 50% likely that term, prerequisites met |
 | `elective-alternatives` | student + `plan`, `code`, `strm` | for a course chosen for an elective or a choice list: other courses the same requirement accepts, at least 50% likely that term, prerequisites met, each checked by auditing the swapped plan; `keepsHub` says whether its HUB units stay covered |
 

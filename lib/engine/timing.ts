@@ -14,14 +14,26 @@ import type { Catalog, Load, PatternFilter, RequirementSet, RuleNode, Strm, Stud
 
 // ---------------------------------------------------------------- years
 
-export function yearOfStudy(entry: Strm, strm: Strm): number {
+export function yearOfStudy(entry: Strm, strm: Strm, cgs = false): number {
+  // a spring entrant's first year is their first two terms (spring, then fall); CGS keeps the academic year
+  if (!cgs && parseStrm(entry).season === "spring" && strm >= entry) {
+    let n = 0;
+    for (let t = entry; t < strm; t = nextTerm(t, false)) n += 1;
+    return Math.floor(n / 2) + 1;
+  }
   const a = Number(academicYear(entry).slice(0, 4));
   const b = Number(academicYear(strm).slice(0, 4));
   return b - a + 1;
 }
 
+/** A rule's latest year for this student: CGS students start their major in year 3, so a sophomore-year course outside the core moves to year 3. */
+export function maxYearFor(r: TimingRule, code: string, cgs: boolean): number | undefined {
+  if (r.kind !== "year_window" || r.maxYear == null) return undefined;
+  return cgs && !code.startsWith("CGS ") && r.maxYear === 2 ? 3 : r.maxYear;
+}
+
 export function finalYear(student: Student): number {
-  return yearOfStudy(student.entryStrm, degreeTarget(student));
+  return yearOfStudy(student.entryStrm, degreeTarget(student), !!student.cgs);
 }
 
 /** The first fall of the degree (the entry term if it is a fall). */
@@ -112,7 +124,7 @@ export const DEFAULT_TIMING: TimingRule[] = [
   {
     id: "language-sequence",
     kind: "consecutive_sequence",
-    match: { filter: { depts: LANGUAGE_DEPTS, min_number: 100, max_number: 299 }, exceptTitle: "\\bin (english )?translation\\b" },
+    match: { filter: { depts: LANGUAGE_DEPTS, min_number: 100, max_number: 299 }, exceptTitle: "\\b(in (english )?translation|taught in english)\\b" },
     issueCode: "LANGUAGE_SEQUENCE_GAP",
     severity: "warning",
     text: "language sequence in consecutive terms with no gaps",

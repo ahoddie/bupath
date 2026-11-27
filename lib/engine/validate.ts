@@ -17,6 +17,7 @@ import {
   rulesFor,
   sameDeptLowerFirst,
   timingFromBulletin,
+  maxYearFor,
   yearOfStudy,
   type MixTable,
   type TimingRule,
@@ -439,12 +440,14 @@ function checkPacing(
   const home = homeSchoolOf(student);
   const timing = input.timing ?? [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, catalog)];
   const entry = student.entryStrm;
-  const yearOf = (strm: Strm) => yearOfStudy(entry, strm);
+  const yearOf = (strm: Strm) => yearOfStudy(entry, strm, !!student.cgs);
   const lastYear = finalYear(student);
   const fall1 = firstFall(entry);
   const gradStart = student.accelerated?.gradStartStrm;
   const ug = planned.filter((p) => !gradStart || p.strm < gradStart);
 
+  // a plan that runs past its target keeps senior-year courses in its own last year
+  const planLast = ug.reduce((m, p) => Math.max(m, yearOf(p.strm)), lastYear);
   // year windows, first fall, final year
   for (const p of ug) {
     for (const r of rulesFor(p.code, timing, catalog, home)) {
@@ -452,7 +455,9 @@ function checkPacing(
       const y = yearOf(p.strm);
       let broken = false;
       let why = "";
-      if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (r.maxYear != null && y > r.maxYear))) {
+      const maxYear = maxYearFor(r, p.code, !!student.cgs);
+      const seniorLate = maxYear != null && maxYear >= lastYear && y <= planLast;
+      if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (maxYear != null && y > maxYear && !seniorLate))) {
         broken = true;
         why = `planned in year ${y}`;
       }
@@ -483,8 +488,12 @@ function checkPacing(
     for (const seq of byDept.values()) {
       seq.sort((x, y) => x.n - y.n);
       for (let i = 1; i < seq.length; i++) {
-        const prev = seq[i - 1];
         const cur = seq[i];
+        // the course right before it is the one its prerequisites name: a culture course follows none
+        const named = [...coursesNamed(catalog.get(cur.code)?.prerequisites ?? null)];
+        const linked = seq.slice(0, i).reverse().find((x) => named.some((n) => sameCourse(n, x.code, catalog)));
+        if (!linked) continue;
+        const prev = linked;
         if (!prev.strm || !cur.strm || prev.n === cur.n) continue;
         const want = nextRegularTerm(prev.strm);
         if (cur.strm !== want)
@@ -529,7 +538,7 @@ function checkCgs(
   const step = [cal.spring1, cal.summer, cal.fall2, cal.spring2];
   const core = planned.filter((p) => isCgsCourse(p.code) && cgsTermFor(p.code, cal));
   for (const p of core)
-    if (yearOfStudy(entry, p.strm) > CGS_CORE_YEARS)
+    if (yearOfStudy(entry, p.strm, true) > CGS_CORE_YEARS)
       issues.push({
         code: "CGS_CORE_LATE",
         severity: "error",
@@ -549,7 +558,7 @@ function checkCgs(
           reason: `${a.code} (${termLabel(a.strm)}) comes before ${b.code} (${termLabel(b.strm)}) in the CGS core`,
         });
   // units by the end of year 2
-  const inCore = (strm?: Strm) => !strm || yearOfStudy(entry, strm) <= CGS_CORE_YEARS;
+  const inCore = (strm?: Strm) => !strm || yearOfStudy(entry, strm, true) <= CGS_CORE_YEARS;
   const units =
     history.filter((r) => inCore(r.strm)).reduce((s, r) => s + creditsOf(r.code, catalog, r.credits), 0) +
     input.plan.terms.filter((t) => t.kind !== "graduate" && inCore(t.strm)).reduce((s, t) => s + t.items.reduce((x, i) => x + i.credits, 0), 0);

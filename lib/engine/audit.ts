@@ -300,7 +300,8 @@ export function isOverlapNode(node: RuleNode, path: string): boolean {
 
 /** Tie-break between slots a course fits equally: a named list beats a pattern, a pattern beats "any course". */
 const narrowness = (s: Slot): number =>
-  s.leaves.every((l) => l.kind === "course") ? 0.5 : s.leaves.some((l) => l.kind === "pattern" && l.filter.any_course) ? 0 : 0.25;
+  // a slot with fewer named courses first: a required course goes to its own line before a list that also names it
+  s.leaves.every((l) => l.kind === "course") ? 0.5 + 0.2 / Math.max(1, s.leaves.length) : s.leaves.some((l) => l.kind === "pattern" && l.filter.any_course) ? 0 : 0.25;
 
 type Tpl =
   | { kind: "slot"; slot: Slot }

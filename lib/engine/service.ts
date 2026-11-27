@@ -218,7 +218,7 @@ export function runPlan(
 
 /** A change that brings graduation earlier, with the term it lands in. */
 export interface LateOption {
-  id: "summer" | "load4" | "overload" | "no-gap";
+  id: "summer" | "load4" | "overload" | "no-gap" | "summer-overload";
   label: string;
   patch: { summer?: boolean; load?: Preferences["load"]; leaves?: Strm[] };
   graduationStrm: Strm;
@@ -263,6 +263,14 @@ export function lateOptions(data: EngineData, req: StudentRequest): { late: Late
     const st: Student = { ...student, prefs: { ...p, ...(t.patch.summer !== undefined ? { summer: t.patch.summer } : {}), ...(t.patch.load !== undefined ? { load: t.patch.load } : {}) }, leaves: t.patch.leaves ?? student.leaves };
     const g = planFor(st).plan.graduationStrm;
     if (g && g < grad) options.push({ ...t, graduationStrm: g, onTime: g <= target });
+  }
+  // a plan that neither summers nor a fifth course brings in on time may need both
+  if (!options.some((o) => o.onTime) && (!p.summer || p.load !== "overload")) {
+    const st: Student = { ...student, prefs: { ...p, summer: true, load: "overload" }, leaves: [] };
+    const g = planFor(st).plan.graduationStrm;
+    const best = Math.min(...options.map((o) => Number(o.graduationStrm)), Number(grad));
+    if (g && Number(g) < best)
+      options.push({ id: "summer-overload", label: student.leaves?.length ? "Add summer sessions, take 5 courses a term and stay through the gap" : "Add summer sessions and take 5 courses a term", patch: { summer: true, load: "overload", ...(student.leaves?.length ? { leaves: [] } : {}) }, graduationStrm: g, onTime: g <= target });
   }
   return { late, options };
 }

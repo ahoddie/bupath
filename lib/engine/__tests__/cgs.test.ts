@@ -225,7 +225,7 @@ describe.each([
     expect(placed.length).toBeGreaterThanOrEqual(majorTerminal.length);
     for (const code of placed) {
       const strm = termOf(r.plan, code);
-      expect(yearOfStudy(ENTRY, strm!), code).toBeGreaterThanOrEqual(3);
+      expect(yearOfStudy(ENTRY, strm!, true), code).toBeGreaterThanOrEqual(3);
     }
   });
 
@@ -252,7 +252,7 @@ describe.each([
 describe("Economics prerequisites in the CGS years", () => {
   it("can go in year 1 or 2 where the core leaves room", () => {
     const r = planDegree({ catalog, student: studentFor(econ), startStrm: ENTRY, offering });
-    const early = items(r.plan).filter((i) => i.code.startsWith("CAS EC") && yearOfStudy(ENTRY, i.strm) <= 2).map((i) => i.code);
+    const early = items(r.plan).filter((i) => i.code.startsWith("CAS EC") && yearOfStudy(ENTRY, i.strm, true) <= 2).map((i) => i.code);
     expect(early.length).toBeGreaterThan(0);
     for (const code of early) expect(["CAS EC 101", "CAS EC 102", "CAS EC 201", "CAS EC 202"]).toContain(code);
   });
@@ -284,7 +284,7 @@ describe("CGS checks", () => {
 
   it("warns when years 1 and 2 reach fewer than 63 units", () => {
     const plan: Plan = structuredClone(r.plan);
-    for (const t of plan.terms) if (yearOfStudy(ENTRY, t.strm) <= 2) t.items = t.items.filter((i) => i.code?.startsWith("CGS"));
+    for (const t of plan.terms) if (yearOfStudy(ENTRY, t.strm, true) <= 2) t.items = t.items.filter((i) => i.code?.startsWith("CGS"));
     const issues = validatePlan({ catalog, student, plan, offering });
     expect(issues.find((i) => i.code === "CGS_CONTINUATION_UNITS")?.severity).toBe("warning");
   });
