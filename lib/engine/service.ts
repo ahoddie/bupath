@@ -11,7 +11,7 @@ import { creditCheck, type CapacityResult } from "./capacity";
 import { courseInfos, type CourseInfo } from "./course-info";
 import type { EngineData } from "./node/engine-data";
 import { planDegree, type PlannerOptions } from "./planner";
-import { buildRequirements, setsForEntry, type BuiltRequirements, type ProgramSelection } from "./requirements";
+import { buildRequirements, honorsFor, setsForEntry, type BuiltRequirements, type ProgramSelection } from "./requirements";
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
@@ -108,6 +108,8 @@ export interface ProgramSummary {
   degree: string | null;
   catalogYears: string[];
   hasRules: boolean;
+  /** For honors in the major: the majors it goes with. */
+  forPrograms?: string[];
 }
 
 /** Programs students can choose, newest Bulletin first per program. */
@@ -116,7 +118,10 @@ export function listPrograms(data: EngineData): { programs: ProgramSummary[]; cu
   for (const p of [...data.library.programs].sort((a, b) => b.catalog_year.localeCompare(a.catalog_year))) {
     const s = by.get(p.program_id);
     if (s) s.catalogYears.push(p.catalog_year);
-    else by.set(p.program_id, { id: p.program_id, name: p.name, kind: p.kind, school: p.school_id, degree: p.degree ?? null, catalogYears: [p.catalog_year], hasRules: !!p.rule_tree });
+    else {
+      const forPrograms = honorsFor(p);
+      by.set(p.program_id, { id: p.program_id, name: p.name, kind: p.kind, school: p.school_id, degree: p.degree ?? null, catalogYears: [p.catalog_year], hasRules: !!p.rule_tree, ...(forPrograms.length ? { forPrograms } : {}) });
+    }
   }
   return { programs: [...by.values()].sort((a, b) => a.name.localeCompare(b.name)), currentCatalogYear: data.currentCatalogYear };
 }

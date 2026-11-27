@@ -256,8 +256,9 @@ function leafCodes(node: RuleNode, out: string[] = []): string[] {
 }
 
 /**
- * Timing rows from the Bulletin: requirement nodes whose label or note says
- * "typically taken in year N", and course descriptions that say so.
+ * Timing rows from the Bulletin: requirement nodes with a `timing` entry (an honors
+ * thesis in the final year), nodes whose label or note says "typically taken in
+ * year N", and course descriptions that say so.
  */
 export function timingFromBulletin(sets: RequirementSet[], catalog: Catalog): TimingRule[] {
   const rows: TimingRule[] = [];
@@ -280,6 +281,30 @@ export function timingFromBulletin(sets: RequirementSet[], catalog: Catalog): Ti
   };
   for (const set of sets) {
     const walk = (n: RuleNode) => {
+      const when = n.timing;
+      if (when) {
+        const codes = [...new Set(leafCodes(n))].sort();
+        const what = n.label ?? codes.join(", ");
+        const key = `${codes.join(",")}|${when.final_year ? "final" : `${when.min_year ?? ""}-${when.max_year ?? ""}`}`;
+        if (codes.length && !seen.has(key)) {
+          seen.add(key);
+          rows.push(
+            when.final_year
+              ? { id: `program:${codes[0]}:final`, kind: "final_year", match: { codes }, issueCode: "BULLETIN_TIMING", severity: "warning", text: `${what} in the final year`, source: set.sourceUrl ?? set.id }
+              : {
+                  id: `program:${codes[0]}:${when.min_year ?? ""}-${when.max_year ?? ""}`,
+                  kind: "year_window",
+                  match: { codes },
+                  minYear: when.min_year,
+                  maxYear: when.max_year,
+                  issueCode: "BULLETIN_TIMING",
+                  severity: "warning",
+                  text: `${what} ${when.min_year && when.min_year === when.max_year ? `in year ${when.min_year}` : when.max_year ? `by the end of year ${when.max_year}` : `from year ${when.min_year}`}`,
+                  source: set.sourceUrl ?? set.id,
+                },
+          );
+        }
+      }
       for (const t of [n.note, n.label]) {
         const y = yearFromText(t);
         if (y) add([...new Set(leafCodes(n))].sort(), y, set.sourceUrl ?? set.id, t!);

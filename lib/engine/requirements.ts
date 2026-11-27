@@ -69,6 +69,7 @@ export type BuildIssueCode =
   | "SECOND_COLLEGE_LAYER_ADDED"
   | "SECOND_COLLEGE_LAYER_SKIPPED"
   | "ACCELERATED_MAJOR_MISSING"
+  | "HONORS_MAJOR_MISSING"
   | "CGS_CONTINUING_SCHOOL_MISSING";
 
 export interface BuildIssue {
@@ -295,6 +296,15 @@ export function setsForEntry(sets: RequirementSet[], entryStrm: string, who?: En
   });
 }
 
+/**
+ * The majors a departmental honors program belongs to ("Honors in Economics" goes with the BA in Economics),
+ * from its `honors_for` policy; empty for a program that sits beside any major (Kilachand, Questrom Honors).
+ */
+export function honorsFor(p: Pick<ProgramFile, "policies">): string[] {
+  const ids = (p.policies ?? []).flatMap((x) => (Array.isArray(x.value?.honors_for) ? (x.value.honors_for as unknown[]) : []));
+  return [...new Set(ids.filter((x): x is string => typeof x === "string"))];
+}
+
 const SCHOOL_ALIASES: Record<string, string> = { qst: "questrom", wed: "wheelock", sar: "sar" };
 const schoolKey = (s: string) => SCHOOL_ALIASES[s.toLowerCase()] ?? s.toLowerCase();
 
@@ -398,6 +408,16 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
           programs: [m.file.program_id, n.file.program_id],
           reason: `${m.file.name} and ${n.file.name} are in the same field; BU minors are meant to sit outside the major, and the university needs 12 units unique to each minor`,
         });
+  for (const h of chosen.filter((c) => c.role === "special")) {
+    const homes = honorsFor(h.file);
+    if (homes.length && !majors.some((m) => homes.includes(m.file.program_id)))
+      issues.push({
+        code: "HONORS_MAJOR_MISSING",
+        severity: "error",
+        programs: [h.file.program_id],
+        reason: `${h.file.name} is honors in the major, so it goes with ${homes.map((id) => programRows(id)[0]?.name ?? id).join(" or ")}`,
+      });
+  }
   for (const s of majors.filter((c) => c.file.kind === "specialization" || c.file.kind === "concentration"))
     for (const m of majors)
       if (m !== s && m.file.kind === "major" && m.file.school_id === s.file.school_id && fieldOf(m.file.name) === fieldOf(s.file.name) && m.file.degree === s.file.degree)

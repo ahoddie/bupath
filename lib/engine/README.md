@@ -124,7 +124,10 @@ How courses are assigned:
 5. Consuming sets are solved in the order given (majors first). A
    `double_count_cap` policy caps how many courses a later set may share with an
    earlier one (a source-side gate in the flow), and an earlier set is steered
-   away from courses a later capped set could also use. Without a policy,
+   away from courses a later capped set could also use. When the cap is 0
+   (honors "in addition to the major requirements"), a course the later set
+   names and the earlier set only fits by pattern stays with the later set, so
+   an honors thesis is kept for honors. Without a policy,
    sharing is unlimited (`options.defaultShareCap` changes that).
 6. 4+1: courses at or after the graduate start term are graduate-only and never
    count toward the bachelor's; undergraduate courses counted toward the
@@ -366,6 +369,11 @@ labels and notes, and course descriptions, for a timing word ("typically",
 year", "senior year"). Each hit becomes a `year_window` row raising
 `BULLETIN_TIMING`, quoting the sentence.
 
+A rule-tree node can also carry `timing` (`{ final_year?, min_year?, max_year? }`):
+departmental honors puts its thesis courses in the final year and a junior
+research seminar in year 3. Each node becomes a `final_year` or `year_window`
+row raising `BULLETIN_TIMING`.
+
 **Term mix** (`DEFAULT_MIX`, replaceable with `options.mix`; `bySchool` holds
 per-school rows). Each course counts as major, college/HUB, or elective/minor,
 from what the audit uses it for (courses taken only as prerequisites count as
@@ -451,6 +459,11 @@ degree; `accelerated` goes straight into `Student.accelerated`.
   A dual degree adds that school's layer and raises the total to 160 units
   (`SECOND_COLLEGE_LAYER_ADDED`). A program with a
   `second_major_college_layer` policy brings its college layer either way.
+- **Honors in the major.** A departmental honors program (`kind: "honors"`)
+  names its majors in a policy, `{ kind: "other", value: { honors_for: [...] } }`,
+  and `HONORS_MAJOR_MISSING` fires when none of them is chosen.
+  `listPrograms` returns them as `forPrograms`, so setup offers the honors
+  program once its major is picked. GPA minimums sit in the program's notes.
 - **4+1.** The graduate set keeps only the graduate half of the program: its
   "Complete the BA in …" line is the major already in the list, and
   `ACCELERATED_MAJOR_MISSING` fires when that major isn't chosen.
@@ -473,6 +486,7 @@ degree; `accelerated` goes straight into `Student.accelerated`.
 | `MAJOR_OUTSIDE_COLLEGE` | warning | the primary major belongs to another school |
 | `SECOND_COLLEGE_LAYER_ADDED` / `_SKIPPED` | info | how a second major's school was handled |
 | `ACCELERATED_MAJOR_MISSING` | error | the 4+1's undergraduate major isn't chosen |
+| `HONORS_MAJOR_MISSING` | error | a departmental honors program is chosen without its own major |
 | `CGS_CONTINUING_SCHOOL_MISSING` | error | `cgs` is on and the college is CGS itself |
 
 ## validate-input.ts — input checks

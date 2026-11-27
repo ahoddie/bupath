@@ -4,11 +4,17 @@ import { transferYears } from "../engine/standing";
 import { academicYear, isSummer, nextTerm, parseStrm, strmOf, targetGraduationStrm, termAt, termLabel } from "../engine/terms";
 import type { CourseSource, CourseStatus, Load, PlanFlag, PlanItem, PlanTerm, Strm, TermKind } from "../engine/types";
 import { HUB_GROUPS, shortProgramName } from "./labels";
-import type { AuditResult, Issue, Plan, RequirementsSummary, StudentInput, TranscriptResponse } from "./api";
+import type { AuditResult, Issue, Plan, ProgramSummary, RequirementsSummary, StudentInput, TranscriptResponse } from "./api";
 
 export { termLabel, termAt, isSummer, nextTerm, parseStrm };
 
 /* ---------- setup ---------- */
+
+/** Honors a student can add: their college's own honors program, or honors in a major they chose (Kilachand has its own checkbox). */
+export function honorsOffered(p: Pick<ProgramSummary, "kind" | "school" | "forPrograms"> | undefined, majors: string[], college: string): boolean {
+  if (!p || p.kind !== "honors" || p.school === "khc") return false;
+  return p.forPrograms?.length ? p.forPrograms.some((id) => majors.includes(id)) : p.school === college;
+}
 
 /** One course from the transcript or added by hand. `code` is empty while a transfer line waits for its BU match. */
 export type HistoryEntry = {
