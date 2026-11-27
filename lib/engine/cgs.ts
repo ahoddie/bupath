@@ -12,8 +12,11 @@
  */
 import { audit, buildPool } from "./audit";
 import { childrenOf, creditsOf, parseCode } from "./rules";
+import { transferYears } from "./standing";
 import { nextTerm, parseStrm, strmOf, targetGraduationStrm, termRange } from "./terms";
-import type { CgsPath, Catalog, Preferences, RequirementSet, RuleNode, Strm, Student } from "./types";
+
+export { STANDING_CREDITS, transferYears } from "./standing";
+import type { CgsPath, Catalog, CourseRecord, Preferences, RequirementSet, RuleNode, Strm, Student } from "./types";
 
 export const CGS_SCHOOL = "CGS";
 export const CGS_PROGRAM_ID = "cgs-program-of-study";
@@ -55,15 +58,18 @@ export function cgsTermFor(code: string, cal: CgsCalendar): Strm | null {
   return n === 103 ? cal.spring1 : n === 104 ? cal.summer : n === 201 ? cal.fall2 : n === 202 ? cal.spring2 : null;
 }
 
-/** Target graduation: the spring that ends year 4 for a January start (the summer term stands in for a fall). */
-export function degreeTarget(student: Pick<Student, "entryStrm" | "prefs" | "cgs">, prefs: Preferences = student.prefs): Strm {
+/**
+ * Target graduation: the spring that ends year 4 for a January start (the summer term stands in for a fall).
+ * The target counts the whole degree, so a junior transfer aiming for 4 years has 2 years at BU.
+ */
+export function degreeTarget(student: Pick<Student, "entryStrm" | "prefs" | "cgs"> & { history?: CourseRecord[] }, prefs: Preferences = student.prefs): Strm {
   const springStart = parseStrm(student.entryStrm).season === "spring";
   const years = student.cgs && springStart ? prefs.graduationTargetYears - 0.5 : prefs.graduationTargetYears;
-  return targetGraduationStrm(student.entryStrm, years);
+  return targetGraduationStrm(student.entryStrm, Math.max(1, years - transferYears(student)));
 }
 
 /** Terms from `from` to the target, with the CGS summer term in them even when summers are off. */
-export function degreeTerms(student: Pick<Student, "entryStrm" | "prefs" | "cgs" | "leaves">, from: Strm, prefs: Preferences = student.prefs): Strm[] {
+export function degreeTerms(student: Pick<Student, "entryStrm" | "prefs" | "cgs" | "leaves"> & { history?: CourseRecord[] }, from: Strm, prefs: Preferences = student.prefs): Strm[] {
   // nothing is planned before the first semester at BU, or in a term away
   if (student.entryStrm > from) from = student.entryStrm;
   const away = new Set(student.leaves ?? []);

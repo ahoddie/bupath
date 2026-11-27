@@ -1,5 +1,6 @@
 /* What BUPath keeps in this browser, and how it maps to the engine's request and plan shapes.
    Requirement logic stays in the engine: this file only reshapes and edits data. */
+import { transferYears } from "../engine/standing";
 import { academicYear, isSummer, nextTerm, parseStrm, strmOf, targetGraduationStrm, termAt, termLabel } from "../engine/terms";
 import type { CourseSource, CourseStatus, Load, PlanFlag, PlanItem, PlanTerm, Strm, TermKind } from "../engine/types";
 import { HUB_GROUPS, shortProgramName } from "./labels";
@@ -84,7 +85,9 @@ export function finishLabel(strm: Strm): string {
   const t = parseStrm(strm);
   return `${t.season === "spring" ? "May" : "December"} ${t.year}`;
 }
-export const finishStrm = (s: Pick<Setup, "entryStrm" | "years">) => targetGraduationStrm(s.entryStrm, s.years);
+/** The target term: the years count the whole degree, so transfer standing shortens the time at BU (a junior transfer has 2 years). */
+export const finishStrm = (s: Pick<Setup, "entryStrm" | "years"> & Partial<Pick<Setup, "history" | "cgs">>) =>
+  targetGraduationStrm(s.entryStrm, Math.max(1, s.years - transferYears({ entryStrm: s.entryStrm, cgs: s.cgs, history: s.history })));
 
 /** The earliest BU term on the transcript, so the plan starts where the student did. */
 export function entryFromHistory(history: HistoryEntry[], fallback: Strm): Strm {
@@ -140,7 +143,10 @@ const strmLabel = (s: Strm) => termLabel(s);
 export function toStudent(s: Setup): StudentInput {
   return {
     entryStrm: s.entryStrm,
-    history: s.history.filter((e) => e.code).map((e) => ({ code: e.code, source: e.source, status: e.status, strm: e.strm, credits: e.credits })),
+    // a transfer course with no BU equivalent yet still counts as elective credit
+    history: s.history
+      .filter((e) => e.code || e.source === "transfer")
+      .map((e) => ({ code: e.code || `Transfer: ${e.printed ?? e.title}`, source: e.source, status: e.status, strm: e.strm, credits: e.credits })),
     prefs: {
       load: s.load, summer: s.summer, useAP: s.useAP, graduationTargetYears: s.years, mustTake: [], locked: [],
       abroadTerms: s.abroad.on && s.abroad.strm && s.abroad.programId ? [{ strm: s.abroad.strm, programId: s.abroad.programId }] : [],

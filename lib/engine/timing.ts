@@ -5,16 +5,26 @@
  *
  * Year of study counts from the entry term: entering Fall 2024, Fall 2024 and
  * Spring 2025 are year 1 and Summer 2025 belongs to year 1 too (summer closes
- * the academic year). The final year is the year of the target graduation term.
+ * the academic year). Transfer credit from before BU adds a year per 32 credits,
+ * so a junior transfer starts in year 3. The final year is the year of the target graduation term.
  */
 import { matchesFilter, parseCode } from "./rules";
-import { degreeTarget } from "./cgs";
+import { degreeTarget, transferYears } from "./cgs";
 import { academicYear, nextTerm, parseStrm } from "./terms";
 import type { Catalog, Load, PatternFilter, RequirementSet, RuleNode, Strm, Student } from "./types";
 
 // ---------------------------------------------------------------- years
 
-export function yearOfStudy(entry: Strm, strm: Strm, cgs = false): number {
+export function yearOfStudy(entry: Strm, strm: Strm, cgs = false, before = 0): number {
+  return yearsFromEntry(entry, strm, cgs) + before;
+}
+
+/** A student's year of study in a term, counting the years their transfer credit stands for. */
+export function studentYear(student: Student, strm: Strm): number {
+  return yearOfStudy(student.entryStrm, strm, !!student.cgs, transferYears(student));
+}
+
+function yearsFromEntry(entry: Strm, strm: Strm, cgs: boolean): number {
   // a spring entrant's first year is their first two terms (spring, then fall); CGS keeps the academic year
   if (!cgs && parseStrm(entry).season === "spring" && strm >= entry) {
     let n = 0;
@@ -26,14 +36,17 @@ export function yearOfStudy(entry: Strm, strm: Strm, cgs = false): number {
   return b - a + 1;
 }
 
-/** A rule's latest year for this student: CGS students start their major in year 3, so a sophomore-year course outside the core moves to year 3. */
-export function maxYearFor(r: TimingRule, code: string, cgs: boolean): number | undefined {
+/**
+ * A rule's latest year for this student: CGS students start their major in year 3, so a sophomore-year
+ * course outside the core moves to year 3, and a transfer takes an earlier-year course in their first BU year.
+ */
+export function maxYearFor(r: TimingRule, code: string, cgs: boolean, start = 1): number | undefined {
   if (r.kind !== "year_window" || r.maxYear == null) return undefined;
-  return cgs && !code.startsWith("CGS ") && r.maxYear === 2 ? 3 : r.maxYear;
+  return Math.max(start, cgs && !code.startsWith("CGS ") && r.maxYear === 2 ? 3 : r.maxYear);
 }
 
 export function finalYear(student: Student): number {
-  return yearOfStudy(student.entryStrm, degreeTarget(student), !!student.cgs);
+  return studentYear(student, degreeTarget(student));
 }
 
 /** The first fall of the degree (the entry term if it is a fall). */

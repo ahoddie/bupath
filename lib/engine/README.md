@@ -83,8 +83,11 @@ only where a requirement names it.
 
 `buildPool(history, plan, catalog, { useAP, gradStartStrm })` lists the courses
 that count: completed and in-progress history (AP/IB only when allowed; failed
-and withdrawn never), plus planned items. A non-repeatable course counts once.
-Plan placeholders count toward the 128 but fill no requirement.
+and withdrawn never), plus planned items. A non-repeatable course counts once;
+a code the catalog lacks (transfer or exam credit with no BU equivalent) counts
+each time it appears. Plan placeholders count toward the 128 but fill no requirement.
+Transfer courses never fill the Hub, even with a BU equivalent, as the Bulletin
+says; AP and IB exams do.
 
 `audit({ catalog, sets, pool, accelerated?, options? })` returns, per set and
 per node, a status (`satisfied`, `in_progress`, `in_plan`, `missing`,
@@ -325,7 +328,11 @@ Year of study counts from the entry term; summer closes the academic year, so
 entering Fall 2026, Fall 2026 through Summer 2027 are year 1. A spring entrant
 counts by terms instead: their first spring and fall are year 1. CGS keeps the
 academic year, and for CGS students a sophomore-year rule outside the core
-moves to year 3, when the major starts. The final year is the year of the
+moves to year 3, when the major starts. Transfer credit from before BU adds a
+year per 32 credits, up to junior standing (`standing.ts`), so a junior transfer
+starts in year 3, takes a first-year course like a writing seminar in their
+first BU year, and has two years to a 4-year target: `graduationTargetYears`
+counts the whole degree. The final year is the year of the
 target graduation term; a plan that runs late keeps senior-year courses in its
 own last year.
 
@@ -417,6 +424,11 @@ and the university layer. `sources` says, for each set, which Bulletin year it
 came from and why it is in the list. `totalCredits` is 128, or 160 with a dual
 degree; `accelerated` goes straight into `Student.accelerated`.
 
+- **Transfer entry.** `selection.transfer` picks the Hub's transfer path (10
+  requirements instead of 26), and MET students take it too. The service sets it
+  from transfer standing unless the request says otherwise, and `setsForEntry`
+  also drops parts written for the other kind of entry, such as a first-year
+  seminar ("incoming first-year students").
 - **Bulletin year.** Each file comes from the requested year when BUPath has
   it, otherwise from the nearest year (the newer one on a tie), with a
   `CATALOG_YEAR_FALLBACK` warning naming both years.
@@ -547,7 +559,7 @@ student as the app stores it:
     history: CourseRecord[],          // from the transcript import, then edited
     prefs: Preferences,               // load, summer, AP, abroad, target, must-take, locked
     selection: { catalogYear, college, majors: [{ programId, mode? }], minors, special?, accelerated? },
-    leaves?: Strm[], transferStudent?: boolean,
+    leaves?: Strm[], transferStudent?: boolean,   // default: 32+ transfer credits from before BU
   },
   now?: "2268",                       // the current term; default is today's
 }

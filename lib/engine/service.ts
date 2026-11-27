@@ -5,7 +5,7 @@
  * `app/api/engine/[op]/route.ts` exposes these over HTTP; Server Components
  * can call them through `lib/engine/server`.
  */
-import { cgsCalendar } from "./cgs";
+import { cgsCalendar, transferYears } from "./cgs";
 import { audit, buildPool, type AuditResult } from "./audit";
 import { creditCheck, type CapacityResult } from "./capacity";
 import { courseInfos, type CourseInfo } from "./course-info";
@@ -73,12 +73,18 @@ function check(req: StudentRequest | undefined): StudentInput {
   return s;
 }
 
+const isTransfer = (s: StudentInput): boolean =>
+  s.transferStudent ?? s.selection.transfer ?? (!s.selection.cgs && transferYears({ entryStrm: s.entryStrm, history: s.history }) > 0);
+
 function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements } {
-  const built = requirementsFor(data, s.selection);
+  // a student with transfer standing (32 or more transfer credits from before BU) entered as a transfer
+  const transfer = isTransfer(s);
+  const built = requirementsFor(data, { ...s.selection, transfer: s.selection.transfer ?? (transfer || s.selection.college.toUpperCase() === "MET") });
   const prefs: Preferences = { ...s.prefs, abroadTerms: s.prefs.abroadTerms ?? [], mustTake: s.prefs.mustTake ?? [], locked: s.prefs.locked ?? [] };
   // CGS begins in January: a student who enters in the fall starts classes with the January term
   const entryStrm = built.cgs ? cgsCalendar(s.entryStrm).spring1 : s.entryStrm;
-  return { student: { entryStrm, history: s.history, prefs, programs: setsForEntry(built.sets, entryStrm), accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built };
+  const programs = setsForEntry(built.sets, entryStrm, { transfer, college: s.selection.college });
+  return { student: { entryStrm, history: s.history, prefs, programs, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built };
 }
 
 const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
@@ -151,8 +157,9 @@ export async function importTranscript(data: EngineData, req: TranscriptRequest 
   });
   const history: CourseRecord[] = [];
   for (const l of lines) {
-    const isTest = l.source === "AP";
-    const source: CourseRecord["source"] = isTest ? (l.test?.name === "IB" ? "IB" : "AP") : l.source === "transfer" ? "transfer" : "BU";
+    // exam credit (AP, IB, A-level and other tests) is test credit; a course taken elsewhere is transfer credit
+    const isTest = !!l.test || l.source === "AP";
+    const source: CourseRecord["source"] = isTest ? (/^IB\b/i.test(l.test?.name ?? "") ? "IB" : "AP") : l.source === "transfer" ? "transfer" : "BU";
     // level credit ("CAS AH 1TR") still counts toward 128 credits; transfer lines with no BU code wait for the student
     const generic = l.flags.includes("generic-level-credit") && l.school && l.dept && l.number;
     if (l.match.status !== "matched" && !generic && !isTest) continue;
@@ -183,7 +190,7 @@ export function checkInput(data: EngineData, req: StudentRequest & { plan?: Plan
       offeringHistory: data.history ?? undefined,
       abroadPrograms: data.abroadPrograms,
       plan: req.plan,
-      transferStudent: s.transferStudent,
+      transferStudent: isTransfer(s),
     }),
   };
 }

@@ -23,7 +23,7 @@ import { codesMatching } from "./catalog-index";
 import { LANGUAGE_DEPTS } from "./timing";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
-import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, cgsTermFor, degreeTarget, degreeTerms, isCgsSet } from "./cgs";
+import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, cgsTermFor, degreeTarget, degreeTerms, isCgsSet, transferYears } from "./cgs";
 import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
 import { isSummer, nextTerm, parseStrm, termLabel } from "./terms";
 import {
@@ -206,7 +206,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
     (r) => r.status !== "failed" && r.status !== "withdrawn" && r.grade !== "fail" && (prefs.useAP || (r.source !== "AP" && r.source !== "IB")),
   );
   const historyCodes = new Set(history.map((r) => r.code));
-  const historyCredits = history.reduce((s, r) => s + creditsOf(r.code, catalog, r.credits), 0);
+  // the audit's own pool: a course entered twice (transfer and AP) counts once
+  const historyCredits = buildPool(student.history, null, catalog, { useAP: prefs.useAP }).reduce((s, c) => s + c.credits, 0);
 
   const allTerms = () => [...terms, ...gradTerms].sort((a, b) => a.strm.localeCompare(b.strm));
   const termOf = (strm: Strm) => allTerms().find((t) => t.strm === strm);
@@ -685,7 +686,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const mix = mixFor(prefs.load, home, input.options?.mix ?? DEFAULT_MIX);
   const lastYear = finalYear(student);
   const fall1 = firstFall(student.entryStrm);
-  const yearOf = (strm: Strm) => yearOfStudy(student.entryStrm, strm, !!student.cgs);
+  const yearsBefore = transferYears(student);
+  const yearOf = (strm: Strm) => yearOfStudy(student.entryStrm, strm, !!student.cgs, yearsBefore);
 
   // mix category of each course: what it counts toward in an audit of the whole selection
   const layerOf = new Map(student.programs.map((p) => [p.id, p.layer]));
@@ -789,7 +791,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
     for (const r of rulesOf(code)) {
       if (!levels && LEVEL_RULE_IDS.has(r.id)) continue;
       const y = yearOf(t.strm);
-      const maxYear = maxYearFor(r, code, !!student.cgs);
+      const maxYear = maxYearFor(r, code, !!student.cgs, yearsBefore + 1);
       if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (maxYear != null && y > maxYear))) {
         // a window already behind the student cannot be met; take the earliest term instead
         if (maxYear != null && yearOf(input.startStrm) > maxYear) continue;

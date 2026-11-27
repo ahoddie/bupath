@@ -112,7 +112,8 @@ export function buildPool(
   const seen = new Map<string, number>();
   for (const r of raw) {
     const n = seen.get(r.code) ?? 0;
-    const repeatable = catalog.get(r.code)?.repeatable ?? false;
+    // a code the catalog lacks (transfer or exam credit with no BU equivalent) is its own line each time
+    const repeatable = catalog.get(r.code)?.repeatable ?? !catalog.has(r.code);
     if (n > 0 && !repeatable) continue;
     seen.set(r.code, n + 1);
     out.push({ ...r, key: n === 0 ? r.code : `${r.code}#${n + 1}` });
@@ -955,7 +956,8 @@ export function audit(input: AuditInput): AuditResult {
 
   sets.forEach((set, idx) => {
     const isGrad = set.id === gradId;
-    const pool = isGrad ? input.pool : ugPool;
+    // the Bulletin: transfer courses never fulfill Hub requirements, even with a BU equivalent (AP and IB exams do)
+    const pool = (isGrad ? input.pool : ugPool).filter((c) => set.layer !== "hub" || c.source !== "transfer");
     const cons = consumes(set);
     const sourceGates = new Map<string, { id: string; cap: number }>();
     const penalty = new Map<string, number>();

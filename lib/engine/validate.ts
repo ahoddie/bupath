@@ -3,7 +3,7 @@
  * courses involved and a reason. The validator never changes the plan.
  */
 import { audit, buildPool, type AuditResult } from "./audit";
-import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsTermFor, isCgsCourse } from "./cgs";
+import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsTermFor, isCgsCourse, transferYears } from "./cgs";
 import { childrenOf, coursesNamed, creditsOf, evalPrereq, matchesFilter, nodeName, parseCode, sameCourse } from "./rules";
 import { isSummer, termLabel } from "./terms";
 import {
@@ -440,7 +440,8 @@ function checkPacing(
   const home = homeSchoolOf(student);
   const timing = input.timing ?? [...DEFAULT_TIMING, ...timingFromBulletin(student.programs, catalog)];
   const entry = student.entryStrm;
-  const yearOf = (strm: Strm) => yearOfStudy(entry, strm, !!student.cgs);
+  const yearsBefore = transferYears(student);
+  const yearOf = (strm: Strm) => yearOfStudy(student.entryStrm, strm, !!student.cgs, yearsBefore);
   const lastYear = finalYear(student);
   const fall1 = firstFall(entry);
   const gradStart = student.accelerated?.gradStartStrm;
@@ -455,7 +456,7 @@ function checkPacing(
       const y = yearOf(p.strm);
       let broken = false;
       let why = "";
-      const maxYear = maxYearFor(r, p.code, !!student.cgs);
+      const maxYear = maxYearFor(r, p.code, !!student.cgs, yearsBefore + 1);
       const seniorLate = maxYear != null && maxYear >= lastYear && y <= planLast;
       if (r.kind === "year_window" && ((r.minYear != null && y < r.minYear) || (maxYear != null && y > maxYear && !seniorLate))) {
         broken = true;

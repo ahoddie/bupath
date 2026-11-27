@@ -233,25 +233,50 @@ function dropNotApplicable(node: RuleNode, college: string): RuleNode | null {
 const SEASON_DIGIT: Record<string, string> = { spring: "1", summer: "5", fall: "8" };
 const termCode = (season: string, year: string) => `2${year.slice(2)}${SEASON_DIGIT[season.toLowerCase()]}`;
 
+/** How a student came to BU: as a first-year, or as a transfer (transfer standing from credits earned elsewhere). */
+export interface EntryType {
+  transfer: boolean;
+  /** Home college code ("MET", "CAS"); MET students take the transfer Hub. */
+  college?: string;
+}
+
 /**
- * Whether a node's `applies_to` entry-term condition holds for a student who entered in `entryStrm`:
- * "entered before Fall 2025", "prior to Fall 2018", "entered Fall 2025 or later", "After Fall 2025".
+ * Whether a node's `applies_to` entry condition holds for a student who entered in `entryStrm`:
+ * "entered before Fall 2025", "prior to Fall 2018", "entered Fall 2025 or later", "After Fall 2025",
+ * and, with `who`, first-year or transfer entry ("entered as transfer student or MET student",
+ * "incoming first-year students", "entered as first-year fall 2018 or later; transfer fall 2020 or later").
  * Other conditions are not about entry and always hold here.
  */
-export function appliesForEntry(appliesTo: string | undefined, entryStrm: string): boolean {
+export function appliesForEntry(appliesTo: string | undefined, entryStrm: string, who?: EntryType): boolean {
   if (!appliesTo) return true;
-  const before = /\b(?:before|prior to)\s+(Fall|Spring|Summer)\s+(\d{4})\b/i.exec(appliesTo);
+  let text = appliesTo;
+  if (who) {
+    const met = who.college?.toUpperCase() === "MET";
+    const asTransfer = who.transfer || met;
+    // "first-year ...; transfer ...": keep the part for this student
+    const parts = text.split(/;\s*/);
+    if (parts.length > 1) text = parts.find((x) => (asTransfer ? /\btransfer\b/i : /\bfirst-year\b/i).test(x)) ?? text;
+    else {
+      const forTransfer = /\b(entered as|incoming) transfer\b/i.test(text);
+      const forMet = /\bMET student/i.test(text);
+      const forFirstYear = /\b(entered as|incoming) first-year\b/i.test(text);
+      if (forTransfer || forMet) {
+        if (!((forTransfer && who.transfer) || (forMet && met))) return false;
+      } else if (forFirstYear && asTransfer) return false;
+    }
+  }
+  const before = /\b(?:before|prior to)\s+(Fall|Spring|Summer)\s+(\d{4})\b/i.exec(text);
   if (before) return entryStrm < termCode(before[1], before[2]);
-  const after = /\b(Fall|Spring|Summer)\s+(\d{4})\s+or later\b/i.exec(appliesTo) ?? /^\s*after\s+(Fall|Spring|Summer)\s+(\d{4})\b/i.exec(appliesTo);
+  const after = /\b(Fall|Spring|Summer)\s+(\d{4})\s+or later\b/i.exec(text) ?? /^\s*after\s+(Fall|Spring|Summer)\s+(\d{4})\b/i.exec(text);
   if (after) return entryStrm >= termCode(after[1], after[2]);
   return true;
 }
 
-/** The sets with every version written for another entry term left out. */
-export function setsForEntry(sets: RequirementSet[], entryStrm: string): RequirementSet[] {
+/** The sets with every version written for another entry term, or another kind of entry, left out. */
+export function setsForEntry(sets: RequirementSet[], entryStrm: string, who?: EntryType): RequirementSet[] {
   const prune = (node: RuleNode): RuleNode => {
     if (!("children" in node) || !Array.isArray(node.children)) return node;
-    const children = node.children.filter((c) => appliesForEntry((c as { applies_to?: string }).applies_to, entryStrm)).map(prune);
+    const children = node.children.filter((c) => appliesForEntry((c as { applies_to?: string }).applies_to, entryStrm, who)).map(prune);
     return children.length === node.children.length && children.every((c, i) => c === node.children[i]) ? node : ({ ...node, children } as RuleNode);
   };
   return sets.map((set) => {

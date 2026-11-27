@@ -60,6 +60,7 @@ flowchart LR
   - **Timing:** writing seminars in year 1, languages back to back, capstones in the final year, 500-level courses from year 3. A course that lands outside its Bulletin timing gets moved into a term that fits, shifting other courses to make room. A spring entrant's first year is their first spring and fall.
   - **On time:** before adding a term, the planner moves courses into regular terms along short chains. The engineering majors fit in eight terms.
   - **Standing:** a course that needs junior or senior standing gets the credits for it by its term.
+  - **Transfers:** 32 transfer credits count as a year, so a junior transfer starts in year 3 with two years to graduation and the Hub's transfer requirements. Transfer courses count toward the degree and the major, and AP and IB exams also count toward the Hub.
   - **Requirement versions:** a program with versions before and after Fall 2025 uses the one that matches the first term. Wheelock's SED and WED codes count as the same course.
 - **College of General Studies:** CGS students start in January, so a "Fall 2026" entry starts classes in January 2027. The plan places the two-year core with its London or Boston summer, reaches the 63 units needed to continue, starts the major in year 3 and aims for graduation in spring of year 4.
 - **Schedule checks:** lists problems such as prerequisite order, credit load, unlikely terms, missing requirements and graduating late.
@@ -68,7 +69,7 @@ flowchart LR
 
 ### Transcript reader (`lib/engine/transcript/`)
 
-Reads a BU unofficial transcript as a PDF, web page or pasted text, and returns each course with its term, credits, status and source: BU, AP or transfer. Grades only set the status and are then dropped. Nothing is stored.
+Reads a BU unofficial transcript as a PDF, web page or pasted text, and returns each course with its term, credits, status and source: BU, AP, IB or transfer. A transfer course with no BU equivalent still counts as elective credit. Grades only set the status and are then dropped. Nothing is stored.
 
 ### Course search (`lib/engine/course-search.ts`)
 
