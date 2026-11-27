@@ -1822,6 +1822,27 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       addPlaceholder(t, "Free elective", cpc, `Keeps ${termLabel(t.strm)} full time.`);
   }
 
+  // free electives even out the load: while one fall or spring through graduation holds two or more
+  // courses more than another, one of its free electives moves to the lightest (a 3-course final term
+  // beside 5-course terms gets the elective rather than a term going past its load)
+  if (gradStrm) {
+    const isFree = (i: PlanItem) => !i.code && i.placeholder === "Free elective";
+    const span = () => ugTerms().filter((u) => (u.kind === "regular" || u.kind === "extra") && u.strm <= gradStrm && u.strm <= target && u.items.length > 0);
+    for (let guard = 0; guard < 40; guard++) {
+      const terms = span();
+      const from = terms.filter((u) => u.items.some(isFree)).sort((x, y) => countIn(y) - countIn(x) || creditsIn(y) - creditsIn(x) || y.strm.localeCompare(x.strm))[0];
+      if (!from) break;
+      const at = from.items.findIndex(isFree);
+      const item = from.items[at];
+      const to = terms
+        .filter((u) => u !== from && countIn(u) + 2 <= countIn(from) && countIn(u) < u.maxCourses && creditsIn(u) + item.credits <= u.maxCredits)
+        .sort((x, y) => countIn(x) - countIn(y) || creditsIn(x) - creditsIn(y) || y.strm.localeCompare(x.strm))[0];
+      if (!to || creditsIn(from) - item.credits < BU_RULES.fullTimeCredits) break;
+      from.items.splice(at, 1);
+      to.items.push({ ...item, reason: `Counts toward the ${BU_RULES.totalCredits} credits you need, in ${termLabel(to.strm)}, your lightest term.` });
+    }
+  }
+
   const outTerms: PlanTerm[] = [...ugTerms().filter((t) => !gradStrm || t.strm <= gradStrm), ...gradTerms]
     // the linked graduate year always shows both terms
     .filter((t) => t.items.length > 0 || t.kind === "graduate" || (gradStrm && t.strm <= gradStrm && t.kind !== "summer"))

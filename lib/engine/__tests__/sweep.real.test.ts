@@ -64,13 +64,23 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("plans from the 
     for (const t of regular.slice(0, -1)) expect(credits(t), t.label).toBeGreaterThanOrEqual(16);
   });
 
-  it("fills each fall and spring before graduation to the chosen load of 3 or 5 courses", () => {
-    for (const [load, want] of [[3, 12], ["overload", 20]] as const) {
+  it("fills each fall and spring before graduation to the chosen load of 3 courses, and within one course of 5 once free electives even out", () => {
+    for (const [load, want] of [[3, 12], ["overload", 16]] as const) {
       const base = request("cas", ["cas-ba-economics"], ["cas-minor-chinese"], false, []);
       const r = runPlan(data, { ...base, student: { ...base.student, prefs: { ...base.student.prefs, load } } });
       const regular = r.plan.terms.filter((t) => t.kind === "regular");
       for (const t of regular.slice(0, -1)) expect(t.items.reduce((s, i) => s + i.credits, 0), `${load} ${t.label}`).toBeGreaterThanOrEqual(want);
     }
+  });
+
+  it("evens out free electives: Mechanical Engineering at five courses a term leaves no term two courses lighter than one with a free elective", () => {
+    const base = request("eng", ["eng-bs-mechanical-engineering"], [], false, []);
+    const r = runPlan(data, { ...base, student: { ...base.student, prefs: { ...base.student.prefs, load: "overload" } } });
+    const regular = r.plan.terms.filter((t) => t.kind === "regular");
+    const lightest = Math.min(...regular.map((t) => t.items.length));
+    for (const t of regular)
+      if (t.items.some((i) => !i.code && i.placeholder === "Free elective")) expect(t.items.length - lightest, t.label).toBeLessThan(2);
+    expect(regular[regular.length - 1].items.length, "final term").toBeGreaterThanOrEqual(4);
   });
 
   it("fills the Religion in Science & Medicine minor with five courses beside a History major", () => {
