@@ -137,14 +137,14 @@ export function MatchedText({ text, ranges }: { text: string; ranges?: [number, 
   return <>{out}</>;
 }
 
-/** Search the BU catalog and pick a course. `hub` narrows it to one BU Hub unit. */
-export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
-  label: string; onPick: (c: { code: string; title: string; credits: number }) => void; autoFocus?: boolean; hub?: string; skip?: Set<string>;
+/** Search the BU catalog and pick a course. `hub` narrows it to one BU Hub unit; `only` to a list of codes, shown before any typing. */
+export function CoursePicker({ label, onPick, autoFocus, hub, only, skip }: {
+  label: string; onPick: (c: { code: string; title: string; credits: number }) => void; autoFocus?: boolean; hub?: string; only?: readonly string[]; skip?: Set<string>;
 }) {
   const [q, setQ] = useState("");
-  const r = useCourseSearch(q, { hub, limit: 100 });
+  const r = useCourseSearch(q, { hub, only: only ? [...only] : undefined, limit: 100 });
   const hits = r.courses.filter((c) => !skip?.has(c.code));
-  const searching = q.trim().length > 0 || !!hub;
+  const searching = q.trim().length > 0 || !!hub || !!only;
   return (
     <div className="pick">
       <label className="pick-f">

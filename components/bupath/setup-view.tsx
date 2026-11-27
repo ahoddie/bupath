@@ -7,7 +7,7 @@ import { api, errorText, type CapacityResult, type InputIssue, type LateOption, 
 import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
-  blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, yearsAtBU, yearsBefore, creditCounts, BEFORE_SOURCES, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
+  blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, yearsAtBU, yearsBefore, creditCounts, abroadTermsOf, AP_COURSES, BEFORE_SOURCES, IB_COURSES, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
   honorsOffered, newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
 } from "../../lib/bupath/model";
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
@@ -119,8 +119,8 @@ function pastTermOptions(now: Date): { value: string; label: string }[] {
     const s = `2${String(k % 100).padStart(2, "0")}${d}`;
     if (s <= last || (d === "1" && k === y + 1 && termAt(now).endsWith("8"))) out.push({ value: s, label: termLabel(s) });
   }
-  /* Newest first, so this term and last sit at the top; AP, IB and transfer credit closes the list. */
-  return [...out.reverse(), { value: BEFORE, label: BEFORE }];
+  /* Before BU leads for AP, IB and transfer credit, then terms newest first. */
+  return [{ value: BEFORE, label: BEFORE }, ...out.reverse()];
 }
 
 /* AP exam, IB exam or transfer course, for credit from before BU. */
@@ -252,12 +252,12 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
           )}
           <div className="add-row">
             <span className="h3">Add a course</span>
-            <div className="add-grid">
+            <div className={addTerm === BEFORE ? "add-grid src" : "add-grid"}>
               <Listbox label="Term" value={terms.find((t) => t.value === addTerm)?.label ?? addTerm} options={terms.map((t) => t.label)} onChange={(v) => setAddTerm(terms.find((t) => t.label === v)?.value ?? cur)} />
               {addTerm === BEFORE && <SourcePick value={addSource} onChange={setAddSource} />}
               <div className="field">
                 <span className="fl">Course</span>
-                <CoursePicker label="Add a course" skip={have} autoFocus={manual && !entries.length} onPick={(c) => save([...entries, {
+                <CoursePicker key={addTerm === BEFORE ? addSource : "BU"} label="Add a course" only={addTerm !== BEFORE ? undefined : addSource === "AP" ? AP_COURSES : addSource === "IB" ? IB_COURSES : undefined} skip={have} autoFocus={manual && !entries.length} onPick={(c) => save([...entries, {
                   id: newId(), code: c.code, title: c.title, credits: c.credits, strm: addTerm === BEFORE ? undefined : addTerm,
                   source: addTerm === BEFORE ? addSource : "BU", status: addTerm === BEFORE || addTerm < cur ? "completed" : "in_progress",
                 }])} />
@@ -384,13 +384,19 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
   const gapTerms = useMemo(() => {
     const out: Strm[] = [];
     const cur = termAt(now), last = finishStrm(setup);
-    for (let s = nextTerm(cur, false); s <= last; s = nextTerm(s, false)) if (s !== setup.abroad.strm) out.push(s);
+    const away = new Set(abroadTermsOf(setup).map((t) => t.strm));
+    for (let s = nextTerm(cur, false); s <= last; s = nextTerm(s, false)) if (!away.has(s)) out.push(s);
     return out;
   }, [now, setup]);
   const toggleGap = (t: Strm) => update({ gap: { ...gap, terms: gap.terms.includes(t) ? gap.terms.filter((x) => x !== t) : [...gap.terms, t] } });
-  const season = setup.abroad.strm ? parseStrm(setup.abroad.strm).season : null;
-  const abroadOptions = (abroad.data?.programs ?? []).filter((p) => !season || p.terms.includes(season.startsWith("summer") ? "summer" : season))
-    .map((p) => ({ id: p.id, label: p.name, note: [p.place, `${p.credits} credits`, p.courses ? `${p.courses} courses` : null].filter(Boolean).join(" · ") }));
+  const away = abroadTermsOf(setup);
+  const setAway = (terms: { strm: Strm; programId: string }[]) => update({ abroad: { ...setup.abroad, strm: "", programId: "", terms } });
+  const toggleAway = (t: Strm) => setAway(away.some((x) => x.strm === t) ? away.filter((x) => x.strm !== t) : [...away, { strm: t, programId: "" }]);
+  const abroadOptions = (t: Strm) => {
+    const season = parseStrm(t).season;
+    return (abroad.data?.programs ?? []).filter((p) => p.terms.includes(season.startsWith("summer") ? "summer" : season))
+      .map((p) => ({ id: p.id, label: p.name, note: [p.place, `${p.credits} credits`, p.courses ? `${p.courses} courses` : null].filter(Boolean).join(" · ") }));
+  };
 
   if (progs.loading && !progs.data) return <section className="setup-s"><h1 className="h1">What are you studying?</h1><Loading>Loading BU programs</Loading></section>;
   if (progs.error && !progs.data) return <section className="setup-s"><h1 className="h1">What are you studying?</h1><ErrorNote onRetry={progs.retry}>{progs.error}</ErrorNote><Footer onBack={onBack} next={null} /></section>;
@@ -401,7 +407,7 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
       <p className="mu lede">Change this whenever you like.</p>
       <div className="form-grid">
         <Listbox label="First semester" value={termLabel(entry)} options={entryOptions(now).map(termLabel)}
-          onChange={(v) => { const s = entryOptions(now).find((x) => termLabel(x) === v)!; update({ entryStrm: s, catalogYear: years.includes(catalogYearFor(s)) ? catalogYearFor(s) : setup.catalogYear, abroad: { ...setup.abroad, strm: "" } }); }} />
+          onChange={(v) => { const s = entryOptions(now).find((x) => termLabel(x) === v)!; update({ entryStrm: s, catalogYear: years.includes(catalogYearFor(s)) ? catalogYearFor(s) : setup.catalogYear, abroad: { ...setup.abroad, strm: "", programId: "", terms: [] } }); }} />
         <Listbox label="Graduation" value={finishes.find((f) => f.y === setup.years)!.label} options={finishes.map((f) => f.label)} onChange={(v) => update({ years: finishes.find((f) => f.label === v)!.y })} />
         <Listbox label="Bulletin year" value={setup.catalogYear} options={years.length ? years : [setup.catalogYear]} onChange={(v) => update({ catalogYear: v })} />
       </div>
@@ -483,21 +489,21 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
                 <Checkbox checked={setup.useAP} onChange={(v) => update({ useAP: v })}>Include my AP and IB credit</Checkbox>
               </div>
               <div className="xtra">
-                <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>Include a term abroad</Checkbox>
+                <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>Include terms abroad</Checkbox>
                 <div className={`exp${setup.abroad.on ? " open" : ""}`} inert={!setup.abroad.on}>
                   <div>
                     <div className="xtra-b">
-                      <div className="field"><span className="fl" id="ab-t">Which term?</span>
+                      <div className="field"><span className="fl" id="ab-t">Which terms?</span>
                         <div className="seg wrap" role="group" aria-labelledby="ab-t">
-                          {abroadTerms.map((t) => <button type="button" key={t} aria-pressed={setup.abroad.strm === t} onClick={() => update({ abroad: { ...setup.abroad, strm: t, programId: "" } })}>{abroadTermLabel(t)}</button>)}
+                          {abroadTerms.map((t) => <button type="button" key={t} aria-pressed={away.some((x) => x.strm === t)} onClick={() => toggleAway(t)}>{abroadTermLabel(t)}</button>)}
                         </div>
                       </div>
                       {abroad.loading && <Loading inline>Loading BU Study Abroad programs</Loading>}
                       {abroad.error && <ErrorNote onRetry={abroad.retry}>{abroad.error}</ErrorNote>}
-                      {abroad.data && (
-                        <Combobox label="Program" values={setup.abroad.programId ? [setup.abroad.programId] : []} options={abroadOptions}
-                          onChange={(v) => update({ abroad: { ...setup.abroad, programId: v[v.length - 1] ?? "" } })} placeholder="Search BU Study Abroad" />
-                      )}
+                      {abroad.data && away.map((a) => (
+                        <Combobox key={a.strm} label={away.length > 1 ? `Program for ${abroadTermLabel(a.strm)}` : "Program"} values={a.programId ? [a.programId] : []} options={abroadOptions(a.strm)}
+                          onChange={(v) => setAway(away.map((x) => x.strm === a.strm ? { ...x, programId: v[v.length - 1] ?? "" } : x))} placeholder="Search BU Study Abroad" />
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -591,7 +597,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
     ["School or college", [setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college),
       ...[...new Set((setup.dualDegree ?? []).map((id) => name(id)?.school).filter((x): x is string => !!x))].map((sc) => `dual degree in ${schoolName(sc)}`)].join(", plus a "), 1],
     ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
-    ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{abroadTermLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
+    ...(setup.abroad.on && abroadTermsOf(setup).length ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{abroadTermsOf(setup).map((t) => abroadTermLabel(t.strm)).join(", ")}</span>, 1] as [string, React.ReactNode, number]] : []),
     ...(setup.gap?.on && setup.gap.terms.length ? [[setup.gap.terms.length === 1 ? "Gap semester" : "Gap semesters", [...setup.gap.terms].sort().map(termLabel).join(", "), 1] as [string, React.ReactNode, number]] : []),
     ...(setup.summer ? [["Summer classes", "Summers open for courses", 1] as [string, React.ReactNode, number]] : []),
     ["Courses so far", setup.history.length ? `${counted.length} courses · ${credits} credits` : "None", 0],

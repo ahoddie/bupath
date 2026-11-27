@@ -518,6 +518,8 @@ label.file-up { position: relative; cursor: pointer; justify-self: start; }
 .file .btn { position: relative; cursor: pointer; }
 .add-row { margin-top: 28px; display: grid; gap: 12px; }
 .add-grid { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; }
+.add-grid.src { grid-template-columns: 200px 200px minmax(0, 1fr); }
+.add-grid.src > .field:last-child { grid-column: 1 / -1; }
 .tx { margin-top: 28px; display: grid; gap: 12px; }
 .tx-h { display: flex; align-items: baseline; justify-content: space-between; }
 .crow.tx-r, .crow.cs-r { grid-template-columns: 20px 100px minmax(0, 1fr) auto 24px 32px; grid-template-rows: auto; }
