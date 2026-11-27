@@ -13,6 +13,7 @@
 import { audit, buildPool, type AuditResult } from "./audit";
 import { cgsCalendar, cgsCore, cgsSummerCredits, degreeTerms } from "./cgs";
 import { nextTerm, parseStrm } from "./terms";
+import { abroadLoad } from "./abroad";
 import type { AbroadProgram, Catalog, Load, Preferences, Strm, Student, TermKind } from "./types";
 import { BU_RULES } from "./types";
 
@@ -78,15 +79,15 @@ export function termCapacity(
   abroadPrograms?: ReadonlyMap<string, AbroadProgram>,
 ): TermCapacity {
   const t = parseStrm(strm);
-  if (t.season === "summer1" || t.season === "summer2") {
-    const credits = BU_RULES.summerCoursesPerSession * BU_RULES.creditsPerCourse;
-    return { strm, label: t.label, kind: "summer", credits, reason: `summer session: up to ${BU_RULES.summerCoursesPerSession} courses` };
-  }
   const abroad = prefs.abroadTerms.find((a) => a.strm === strm);
   if (abroad) {
     const p = abroadPrograms?.get(abroad.programId);
-    const credits = p?.creditsMax ?? p?.creditsMin ?? 16;
+    const credits = abroadLoad(p);
     return { strm, label: t.label, kind: "abroad", credits, reason: `abroad (${p?.name ?? abroad.programId}): ${credits} credits` };
+  }
+  if (t.season === "summer1" || t.season === "summer2") {
+    const credits = BU_RULES.summerCoursesPerSession * BU_RULES.creditsPerCourse;
+    return { strm, label: t.label, kind: "summer", credits, reason: `summer session: up to ${BU_RULES.summerCoursesPerSession} courses` };
   }
   const n = coursesPerTerm(prefs.load);
   return {

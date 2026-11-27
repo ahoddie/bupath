@@ -57,6 +57,8 @@ export interface PoolCourse {
   strm?: Strm;
   /** "setId|path" of requirements the student confirmed this course meets (ones the audit cannot check). */
   confirmedFor?: string[];
+  /** Planned in a term abroad: the program's list holds it there, so it fills a requirement before a course planned at BU. */
+  abroad?: boolean;
 }
 
 export interface PoolOptions {
@@ -96,6 +98,7 @@ export function buildPool(
       if (it.code)
         raw.push({
           code: it.code, credits: it.credits, status: "planned", source: "plan", strm: t.strm,
+          ...(t.kind === "abroad" ? { abroad: true } : {}),
           ...(it.confirmed && it.for.length ? { confirmedFor: it.for.map((f) => `${f.setId}|${f.path}`) } : {}),
         });
       // placeholders (free electives, abroad coursework) count toward the total but match no requirement
@@ -639,7 +642,8 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
       .filter((x) => x.how !== null);
     if (!targets.length) continue;
     const v = g.addNode();
-    const prefCost = STATUS_RANK[c.status] + (ctx.penalty.get(c.key) ?? 0);
+    // between two planned courses, the one taken abroad fills the slot (the course at BU can still move or go)
+    const prefCost = STATUS_RANK[c.status] + (ctx.penalty.get(c.key) ?? 0) - (c.abroad ? 0.5 : 0);
     const cap = ctx.reuse ? targets.length : 1;
     const sg = ctx.sourceGates.get(c.key);
     if (sg) {

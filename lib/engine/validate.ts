@@ -22,6 +22,7 @@ import {
   type MixTable,
   type TimingRule,
 } from "./timing";
+import { abroadLoad } from "./abroad";
 import type { AbroadProgram, Catalog, OfferingPrediction, Plan, RequirementSet, RuleNode, Strm, Student } from "./types";
 import { BU_RULES } from "./types";
 
@@ -217,7 +218,10 @@ export function validatePlan(input: ValidateInput): Issue[] {
         strm: t.strm,
         reason: `${t.label} has ${credits} credits, under full time (${BU_RULES.fullTimeCredits})`,
       });
-    if (credits > BU_RULES.overloadLine)
+    // a program abroad sets its own load (London Music: 20 credits)
+    const abroadProg = t.kind === "abroad" ? input.abroadPrograms?.get(t.abroadProgramId ?? prefs.abroadTerms.find((a) => a.strm === t.strm)?.programId ?? "") : undefined;
+    const ownLine = abroadProg ? Math.max(BU_RULES.overloadLine, abroadLoad(abroadProg)) : BU_RULES.overloadLine;
+    if (credits > ownLine)
       issues.push({
         code: "TERM_OVERLOAD",
         severity: prefs.load === "overload" ? "warning" : "error",
@@ -234,7 +238,10 @@ export function validatePlan(input: ValidateInput): Issue[] {
       if (!i.code) continue;
       // the CGS core runs for each entering class in its own term
       const cgsCoreTerm = !!cgsCal && cgsTermFor(i.code, cgsCal) === t.strm;
-      if (input.offering && !cgsCoreTerm) {
+      // a course on an abroad program's list runs there in its term
+      const abroadPid = t.kind === "abroad" ? (t.abroadProgramId ?? prefs.abroadTerms.find((a) => a.strm === t.strm)?.programId) : undefined;
+      const onAbroadList = !!abroadPid && !!input.abroadPrograms?.get(abroadPid)?.offeredCourses.includes(i.code);
+      if (input.offering && !cgsCoreTerm && !onAbroadList) {
         const pred = input.offering(i.code, t.strm);
         if (pred.probability < threshold)
           issues.push({
