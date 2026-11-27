@@ -628,7 +628,9 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
     for (const { s, how } of targets) {
       // a slot that names the course comes first, then other patterns, and "any course" electives last,
       // so a broader slot it also fits stays open for another course
-      if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward - narrowness(s)) });
+      // within one slot, the course it names outranks a course that only fits its pattern (French 212 before a later French course)
+      const named = s.leaves.some((l) => l.kind === "course" && sameCourse(l.code, c.code, catalog)) ? 0.05 : 0;
+      if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward - narrowness(s) - named) });
       else if (how && !gatesUsed.has(how.id)) {
         gatesUsed.add(how.id);
         ensureGate(how);

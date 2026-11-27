@@ -1668,6 +1668,10 @@ export function planDegree(input: PlannerInput): PlannerResult {
     pool: buildPool(student.history, plan, catalog, { useAP: prefs.useAP, gradStartStrm: gradStart }),
     accelerated: student.accelerated,
   });
+  // a course placed for a prerequisite chain that the audit also counts (French 212 for the language requirement) says so
+  const byCode = new Map<string, { setId: string; path: string }[]>();
+  for (const x of finalAudit.assignments) if (x.key === x.code) byCode.set(x.code, [...(byCode.get(x.code) ?? []), { setId: x.setId, path: x.path }]);
+  for (const t of plan.terms) for (const it of t.items) if (it.code && !it.for.length && byCode.has(it.code)) it.for = byCode.get(it.code)!;
   return { plan, audit: finalAudit };
 }
 

@@ -62,6 +62,7 @@ export function matchesFilter(code: string, f: PatternFilter, catalog: Catalog):
   if (f.min_number != null && p.numeric < f.min_number) return false;
   if (f.max_number != null && p.numeric > f.max_number) return false;
   if (f.hub && !(c?.hubUnits ?? []).includes(f.hub)) return false;
+  if (f.in_language && c && !taughtInLanguage(c)) return false;
   if (f.attribute) {
     const [type, value] = f.attribute.split(":");
     const attrs = c?.attributes ?? [];
@@ -71,6 +72,29 @@ export function matchesFilter(code: string, f: PatternFilter, catalog: Catalog):
     if (!ok) return false;
   }
   return true;
+}
+
+/**
+ * Whether a language department's course is taught in the language: its title says nothing of English or
+ * translation, and it builds on the language (a prerequisite in the same department, a level, placement or
+ * proficiency), or names the language skill in its title. A literature course whose only prerequisite is a
+ * writing seminar (CAS LF 459) is taught in English; directed study needs the department's consent.
+ */
+export function taughtInLanguage(c: Course): boolean {
+  if (/\b(in (english )?translation|taught in english|in english)\b/i.test(c.title)) return false;
+  if (/\b(language|translation|speakers)\b/i.test(c.title)) return true;
+  const sameDept = [...coursesNamedIn(c.prerequisites)].some((x) => parseCode(x)?.dept === c.dept && parseCode(x)?.school === c.schoolPrefix);
+  if (sameDept) return true;
+  const raw = c.prerequisitesRaw ?? "";
+  if (!raw.trim() && !c.prerequisites) return true;
+  return new RegExp(`\\b(${c.schoolPrefix}\\s?)?${c.dept}\\b|${c.schoolPrefix}${c.dept}\\d|\\d00-level|semester|placement|proficien|equivalent|native|heritage`, "i").test(raw);
+}
+
+function coursesNamedIn(t: RuleNode | null, out = new Set<string>()): Set<string> {
+  if (!t) return out;
+  if (t.type === "course") out.add(t.course);
+  if ("children" in t && Array.isArray(t.children)) for (const k of t.children) coursesNamedIn(k, out);
+  return out;
 }
 
 /** Plain-language description of a filter, for reasons. */
@@ -84,6 +108,7 @@ export function describeFilter(f: PatternFilter): string {
   else if (f.max_number != null) parts.push(`numbered up to ${f.max_number}`);
   if (f.hub) parts.push(`carrying HUB ${f.hub}`);
   if (f.attribute) parts.push(`with attribute ${f.attribute}`);
+  if (f.in_language) parts.push("taught in the language");
   if (f.exclude_schools?.length) parts.push(`outside ${f.exclude_schools.join(", ")}`);
   if (f.exclude?.length) parts.push(`except ${f.exclude.join(", ")}`);
   return parts.length ? `any course ${parts.join(", ")}` : "any course";

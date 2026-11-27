@@ -424,6 +424,12 @@ and the university layer. `sources` says, for each set, which Bulletin year it
 came from and why it is in the list. `totalCredits` is 128, or 160 with a dual
 degree; `accelerated` goes straight into `Student.accelerated`.
 
+- **Language requirement.** "Any later CAS LF course in the language sequence"
+  takes only courses taught in the language (`in_language` on the filter,
+  `taughtInLanguage` in `rules.ts`): a course whose title says English or
+  translation, or whose only prerequisite is a writing seminar (CAS LF 459), is
+  taught in English and stays out. Within one slot the audit prefers the course
+  it names (LF 212) over one that only fits the pattern.
 - **Transfer entry.** `selection.transfer` picks the Hub's transfer path (10
   requirements instead of 26), and MET students take it too. The service sets it
   from transfer standing unless the request says otherwise, and `setsForEntry`

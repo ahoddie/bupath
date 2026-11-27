@@ -7,12 +7,12 @@ import { api, errorText, type CapacityResult, type InputIssue, type LateOption, 
 import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
-  blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
+  blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, yearsAtBU, yearsBefore, creditCounts, BEFORE_SOURCES, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
   newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
 } from "../../lib/bupath/model";
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
 import { useAsync } from "../../lib/bupath/use-async";
-import type { Strm } from "../../lib/engine/types";
+import type { CourseSource, Strm } from "../../lib/engine/types";
 import { fieldOf } from "../../lib/engine/requirements";
 import { Brand, PlanMenu } from "./app-header";
 import { Checkbox, Combobox, Listbox } from "./fields";
@@ -118,9 +118,18 @@ function pastTermOptions(now: Date): { value: string; label: string }[] {
   return [...out.reverse(), { value: BEFORE, label: BEFORE }];
 }
 
+/* AP exam, IB exam or transfer course, for credit from before BU. */
+function SourcePick({ value, onChange }: { value: CourseSource; onChange: (v: CourseSource) => void }) {
+  return (
+    <Listbox label="Credit" value={BEFORE_SOURCES.find((x) => x.value === value)?.label ?? BEFORE_SOURCES[0].label} options={BEFORE_SOURCES.map((x) => x.label)}
+      onChange={(v) => onChange(BEFORE_SOURCES.find((x) => x.label === v)?.value ?? "AP")} />
+  );
+}
+
 /* Swap which course this is, or the term it was taken in, when the upload read it differently. */
 function EditRow({ entry, terms, taken, onSave, onCancel }: { entry: HistoryEntry; terms: { value: string; label: string }[]; taken: Set<string>; onSave: (e: HistoryEntry) => void; onCancel: () => void }) {
   const [term, setTerm] = useState(entry.strm ?? BEFORE);
+  const [source, setSource] = useState<CourseSource>(entry.source === "BU" || entry.source === "abroad" ? "transfer" : entry.source);
   const [pick, setPick] = useState<{ code: string; title: string; credits: number } | null>(entry.code ? { code: entry.code, title: entry.title, credits: entry.credits } : null);
   const label = (v: string) => terms.find((t) => t.value === v)?.label ?? v;
   const skip = new Set([...taken].filter((k) => k !== entry.code));
@@ -136,12 +145,13 @@ function EditRow({ entry, terms, taken, onSave, onCancel }: { entry: HistoryEntr
           <CoursePicker label={`BU course for ${entry.printed ?? entry.title}`} skip={skip} autoFocus onPick={(c) => setPick(c)} />
         </div>
         <Listbox label="Term" value={label(term)} options={terms.map((t) => t.label)} onChange={(v) => setTerm(terms.find((t) => t.label === v)?.value ?? BEFORE)} />
+        {term === BEFORE && <SourcePick value={source} onChange={setSource} />}
         <span className="row tx-e-b">
           <button type="button" className="btn s q" onClick={onCancel}>Cancel</button>
           <button type="button" className="btn s pri" disabled={!pick} onClick={() => pick && onSave({
             ...entry, code: pick.code, title: pick.title, credits: pick.credits, printed: undefined,
             strm: term === BEFORE ? undefined : term as Strm,
-            source: term === BEFORE ? (entry.source === "BU" ? "transfer" : entry.source) : "BU",
+            source: term === BEFORE ? source : "BU",
             // a course moved into a term that has yet to start is registered, which the engine reads as in progress
             status: term !== BEFORE && term > termAt(new Date()) && entry.status === "completed" ? "in_progress" : entry.status,
           })}>Save</button>
@@ -156,6 +166,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
   const cur = termAt(now);
   const terms = useMemo(() => pastTermOptions(now), [now]);
   const [addTerm, setAddTerm] = useState<string>(cur);
+  const [addSource, setAddSource] = useState<CourseSource>("AP");
   const [manual, setManual] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
@@ -164,7 +175,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
   const entries = setup.history, file = setup.transcriptFile;
   const have = new Set(entries.map((e) => e.code).filter(Boolean));
   const groups = [...new Set(entries.map((e) => e.strm ?? BEFORE))].sort((a, b) => (a === BEFORE ? -1 : b === BEFORE ? 1 : a.localeCompare(b)));
-  const counted = entries.filter((e) => e.code && e.status !== "failed" && e.status !== "withdrawn");
+  const counted = entries.filter(creditCounts);
   const total = counted.reduce((a, e) => a + e.credits, 0);
   const pending = entries.filter((e) => !e.code).length;
   const save = (history: HistoryEntry[], patch: Partial<Setup> = {}) => {
@@ -238,11 +249,12 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
             <span className="h3">Add a course</span>
             <div className="add-grid">
               <Listbox label="Term" value={terms.find((t) => t.value === addTerm)?.label ?? addTerm} options={terms.map((t) => t.label)} onChange={(v) => setAddTerm(terms.find((t) => t.label === v)?.value ?? cur)} />
+              {addTerm === BEFORE && <SourcePick value={addSource} onChange={setAddSource} />}
               <div className="field">
                 <span className="fl">Course</span>
                 <CoursePicker label="Add a course" skip={have} autoFocus={manual && !entries.length} onPick={(c) => save([...entries, {
                   id: newId(), code: c.code, title: c.title, credits: c.credits, strm: addTerm === BEFORE ? undefined : addTerm,
-                  source: addTerm === BEFORE ? "AP" : "BU", status: addTerm === BEFORE || addTerm < cur ? "completed" : "in_progress",
+                  source: addTerm === BEFORE ? addSource : "BU", status: addTerm === BEFORE || addTerm < cur ? "completed" : "in_progress",
                 }])} />
               </div>
             </div>
@@ -257,7 +269,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
             const list = entries.filter((e) => (e.strm ?? BEFORE) === g);
             return (
               <section className="term" key={g}>
-                <div className="th"><h3>{g === BEFORE ? BEFORE : termLabel(g)}</h3><span className="tc">{list.filter((e) => e.code && (e.status === "completed" || e.status === "in_progress")).reduce((a, e) => a + e.credits, 0)} credits</span></div>
+                <div className="th"><h3>{g === BEFORE ? BEFORE : termLabel(g)}</h3><span className="tc">{list.filter(creditCounts).reduce((a, e) => a + e.credits, 0)} credits</span></div>
                 {list.map((e) => (
                   editing === e.id || (!e.code && editing === null) ? (
                     <EditRow key={e.id} entry={e} terms={terms} taken={have} onCancel={() => setEditing(e.code ? null : "")}
@@ -345,11 +357,11 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
     .filter((p): p is ProgramSummary => !!p && !setup.majors.includes(p.id));
 
   const entry = setup.entryStrm;
-  const finishes = YEARS.map((y) => ({ y, label: `${finishLabel(finishStrm({ entryStrm: entry, years: y }))} · ${y} years` }));
+  const finishes = YEARS.map((y) => ({ y, label: `${finishLabel(finishStrm({ ...setup, years: y }))} · ${yearsAtBU({ ...setup, years: y })} years` }));
   const abroadTerms = useMemo(() => {
     const out: Strm[] = [];
     const cur = termAt(now), last = finishStrm(setup);
-    for (let s = entry; s <= last; s = nextTerm(s, false)) if (s > cur && yearOfStudy(entry, s) >= 2) out.push(s);
+    for (let s = entry; s <= last; s = nextTerm(s, false)) if (s > cur && yearOfStudy(entry, s, yearsBefore(setup)) >= 2) out.push(s);
     return out;
   }, [entry, now, setup]);
   const gap = setup.gap ?? { on: false, terms: [] };
@@ -548,7 +560,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
   const onBuild = () => (late ? keep(late.r, late.student) : over && !confirm ? setConfirm(true) : build(student, confirm && over));
   const lateTerms = late?.r.late?.extraTerms ?? 0;
 
-  const counted = setup.history.filter((e) => e.code && e.status !== "failed" && e.status !== "withdrawn");
+  const counted = setup.history.filter(creditCounts);
   const credits = counted.reduce((a, e) => a + e.credits, 0);
   const chips = (ids: string[], kind: string) => ids.map((id) => {
     const p = name(id), tag = p && p.kind !== "major" && p.kind !== "minor" ? KIND_LABEL[p.kind] ?? kind : kind;
@@ -557,7 +569,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
   });
   const rows: [string, React.ReactNode, number][] = [
     ["Programs", <span className="row" style={{ gap: 6 }} key="p">{chips(setup.majors, "Major")}{chips(setup.minors, "Minor")}{chips(setup.special, "Special program")}{chips(setup.accelerated ? [setup.accelerated] : [], "Bachelor’s to master’s")}</span>, 1],
-    ["Terms", `${termLabel(setup.entryStrm)} to ${finishLabel(finishStrm(setup))} · ${setup.years} years`, 1],
+    ["Terms", `${termLabel(setup.entryStrm)} to ${finishLabel(finishStrm(setup))} · ${yearsAtBU(setup)} years`, 1],
     ["Bulletin year", setup.catalogYear, 1],
     ["School or college", [setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college),
       ...[...new Set((setup.dualDegree ?? []).map((id) => name(id)?.school).filter((x): x is string => !!x))].map((sc) => `dual degree in ${schoolName(sc)}`)].join(", plus a "), 1],

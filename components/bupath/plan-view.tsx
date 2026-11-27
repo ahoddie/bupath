@@ -8,8 +8,8 @@ import { api } from "../../lib/bupath/api";
 import { useAsync } from "../../lib/bupath/use-async";
 import { LAYER_LABEL, hubName, shortProgramName } from "../../lib/bupath/labels";
 import {
-  addCourse, addOpenSlot, coursesLinkFor, addTerm, advisorSlots, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
-  itemCredits, moveItem, pct, toEnginePlan, toStudent, programsCounting, removeItem, requirementLabel, setConfirmed, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
+  addCourse, addOpenSlot, coursesLinkFor, addTerm, advisorSlots, beforeBU, countsToward, historyCode, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
+  itemCredits, moveItem, pct, toEnginePlan, toStudent, programsCounting, removeItem, requirementLabel, setConfirmed, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan, yearsBefore,
   type HistoryEntry, type PlanState, type Setup, type UiItem, type ViewTerm, type Where,
 } from "../../lib/bupath/model";
 import { setPlan, useApp, useCheck } from "../../lib/bupath/store";
@@ -172,7 +172,7 @@ export function PlanView() {
   }
 
   function historyRow(e: HistoryEntry) {
-    const issues = courseIssues(plan.issues, e.code, e.strm);
+    const issues = courseIssues(plan.issues, historyCode(e), e.strm);
     const w = worst(issues);
     return (
       <div key={e.id} data-id={e.id} role="button" tabIndex={0} aria-pressed={sel === e.id}
@@ -181,8 +181,8 @@ export function PlanView() {
         onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setSel(sel === e.id ? null : e.id); } }}>
         <span className="trace" />
         <Mark s={historyStatus(e)} label={historyStatusText(e, now)} />
-        <span className="code">{e.code}</span>
-        <span className="ttl">{info.get(e.code)?.title ?? e.title}</span>
+        <span className="code">{e.code || "Transfer"}</span>
+        <span className="ttl">{info.get(e.code)?.title ?? e.printed ?? e.title}</span>
         <span className="ic">{w ? <IssueMark severity={w} small /> : null}</span>
         <span className="cr">{e.credits}</span>
       </div>
@@ -291,14 +291,14 @@ export function PlanView() {
             const ts = terms.filter((t) => t.year === y);
             const regular = ts.filter((t) => t.strm.endsWith("1") || t.strm.endsWith("8"));
             const summers = ts.filter((t) => !regular.includes(t));
-            const springYear = Number(yearSpan(setup.entryStrm, y).slice(0, 4)) + 1;
+            const springYear = Number(yearSpan(setup.entryStrm, y, yearsBefore(setup)).slice(0, 4)) + 1;
             const summerStrm = `2${String(springYear % 100).padStart(2, "0")}5`;
             const canAddSummer = y < lastYear && !summers.length && summerStrm > now && plan.terms.length > 0;
             return (
               <div className="yr" key={y}>
                 <div className="yr-h">
                   <span className="yr-n">Year {y}</span>
-                  <span className="sm mu">{yearSpan(setup.entryStrm, y)}</span>
+                  <span className="sm mu">{yearSpan(setup.entryStrm, y, yearsBefore(setup))}</span>
                   {canAddSummer && (
                     <button className="addsum" onClick={() => setPlan((st) => addTerm(st, summerStrm))}><Plus strokeWidth={SW} />Summer</button>
                   )}
@@ -314,7 +314,7 @@ export function PlanView() {
         </div>
         <aside className="pv-rail" aria-label="Details" ref={railRef}>
           {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={closeDetail} />
-            : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={closeDetail} />
+            : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.printed ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={closeDetail} />
             : focus ? <IssuePanel plan={plan} severity={focus} onPick={setSel} onClose={() => setFocus(null)} />
             : (
               <>
@@ -547,15 +547,16 @@ function ElectiveAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; i
 }
 
 function HistoryDetail({ plan, e, now, title, hub, onClose }: { plan: PlanState; e: HistoryEntry; now: Strm; title: string; hub: string[]; onClose: () => void }) {
-  const issues = courseIssues(plan.issues, e.code, e.strm);
+  const code = historyCode(e);
+  const issues = courseIssues(plan.issues, code, e.strm);
   return (
     <div className="cd">
-      <div className="cd-h"><span className="code">{e.code}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
+      <div className="cd-h"><span className="code">{e.code || "Transfer"}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
       <div className="h2">{title}</div>
       <div className="sm mu">{e.credits} credits · {e.strm ? termLabel(e.strm) : "Before BU"} · {historyStatusText(e, now)}</div>
       {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
-      <CountsToward plan={plan} code={e.code} fallback={[]} hubShown={hub.length > 0} />
-      {hub.length > 0 && <><h5>BU Hub</h5><HubUnits units={hub} counted={hubCounted(plan, e.code)} /></>}
+      <CountsToward plan={plan} code={code} fallback={[]} hubShown={hub.length > 0} />
+      {hub.length > 0 && <><h5>BU Hub</h5><HubUnits units={hub} counted={hubCounted(plan, code)} /></>}
     </div>
   );
 }

@@ -162,6 +162,16 @@ function stripReferences(node: RuleNode, test: (n: RuleNode) => boolean): RuleNo
   return node;
 }
 
+/** "Any later CAS LF course in the language sequence": only courses taught in the language count. */
+function languageSequences(node: RuleNode): RuleNode {
+  if (node.type === "pattern" && /\blanguage sequence\b/i.test(node.label ?? "")) return { ...node, filter: { ...node.filter, in_language: true } };
+  if ("children" in node && Array.isArray(node.children)) {
+    const children = node.children.map(languageSequences);
+    return children.every((c, i) => c === node.children[i]) ? node : ({ ...node, children } as RuleNode);
+  }
+  return node;
+}
+
 const TRANSFER_PATH = /transfer/i;
 const FIRST_YEAR_PATH = /first[- ]year|freshm/i;
 /** The Hub lists a first-year path and a transfer path as options; a student follows only the one for how they entered BU. */
@@ -535,6 +545,7 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
   const hub = sets.find((x) => x.layer === "hub");
   if (hub) hub.tree = hubPath(hub.tree, !!sel.transfer);
   addLayer("university", undefined, "university", "university-wide", "university-wide bachelor's rules");
+  for (const s of sets) s.tree = languageSequences(s.tree);
 
   return { sets, sources, issues, totalCredits, accelerated, cgs };
 }

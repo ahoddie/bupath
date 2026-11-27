@@ -86,8 +86,12 @@ export function finishLabel(strm: Strm): string {
   return `${t.season === "spring" ? "May" : "December"} ${t.year}`;
 }
 /** The target term: the years count the whole degree, so transfer standing shortens the time at BU (a junior transfer has 2 years). */
-export const finishStrm = (s: Pick<Setup, "entryStrm" | "years"> & Partial<Pick<Setup, "history" | "cgs">>) =>
-  targetGraduationStrm(s.entryStrm, Math.max(1, s.years - transferYears({ entryStrm: s.entryStrm, cgs: s.cgs, history: s.history })));
+type FinishInput = Pick<Setup, "entryStrm" | "years"> & Partial<Pick<Setup, "history" | "cgs">>;
+/** Years of the degree done before BU, from transfer credit (a junior transfer has 2). */
+export const yearsBefore = (s: FinishInput) => transferYears({ entryStrm: s.entryStrm, cgs: s.cgs, history: s.history });
+/** Years at BU: the target counts the whole degree. */
+export const yearsAtBU = (s: FinishInput) => Math.max(1, s.years - yearsBefore(s));
+export const finishStrm = (s: FinishInput) => targetGraduationStrm(s.entryStrm, yearsAtBU(s));
 
 /** The earliest BU term on the transcript, so the plan starts where the student did. */
 export function entryFromHistory(history: HistoryEntry[], fallback: Strm): Strm {
@@ -146,7 +150,7 @@ export function toStudent(s: Setup): StudentInput {
     // a transfer course with no BU equivalent yet still counts as elective credit
     history: s.history
       .filter((e) => e.code || e.source === "transfer")
-      .map((e) => ({ code: e.code || `Transfer: ${e.printed ?? e.title}`, source: e.source, status: e.status, strm: e.strm, credits: e.credits })),
+      .map((e) => ({ code: historyCode(e), source: e.source, status: e.status, strm: e.strm, credits: e.credits })),
     prefs: {
       load: s.load, summer: s.summer, useAP: s.useAP, graduationTargetYears: s.years, mustTake: [], locked: [],
       abroadTerms: s.abroad.on && s.abroad.strm && s.abroad.programId ? [{ strm: s.abroad.strm, programId: s.abroad.programId }] : [],
@@ -355,12 +359,13 @@ export type ViewTerm = {
   plan?: UiTerm;
 };
 
-export function yearOfStudy(entry: Strm, strm: Strm): number {
-  return Number(academicYear(strm).slice(0, 4)) - Number(academicYear(entry).slice(0, 4)) + 1;
+/** Year of study; `before` is the years transfer credit stands for, so a junior transfer starts in year 3. */
+export function yearOfStudy(entry: Strm, strm: Strm, before = 0): number {
+  return Number(academicYear(strm).slice(0, 4)) - Number(academicYear(entry).slice(0, 4)) + 1 + before;
 }
 
-export function yearSpan(entry: Strm, year: number): string {
-  const y0 = Number(academicYear(entry).slice(0, 4)) + year - 1;
+export function yearSpan(entry: Strm, year: number, before = 0): string {
+  const y0 = Number(academicYear(entry).slice(0, 4)) + year - 1 - before;
   return `${y0}–${String((y0 + 1) % 100).padStart(2, "0")}`;
 }
 
@@ -369,7 +374,7 @@ export function viewTerms(setup: Setup, plan: PlanState): ViewTerm[] {
   const by = new Map<Strm, ViewTerm>();
   const get = (strm: Strm) => {
     let t = by.get(strm);
-    if (!t) by.set(strm, (t = { strm, label: termLabel(strm), kind: "history", year: yearOfStudy(setup.entryStrm, strm), history: [] }));
+    if (!t) by.set(strm, (t = { strm, label: termLabel(strm), kind: "history", year: yearOfStudy(setup.entryStrm, strm, yearsBefore(setup)), history: [] }));
     return t;
   };
   for (const e of setup.history) if (e.strm && e.code) get(e.strm).history.push(e);
@@ -377,7 +382,20 @@ export function viewTerms(setup: Setup, plan: PlanState): ViewTerm[] {
   return [...by.values()].sort((a, b) => a.strm.localeCompare(b.strm));
 }
 
-export const beforeBU = (setup: Setup) => setup.history.filter((e) => !e.strm && e.code);
+/** Counts toward the degree: a course with a code, or a transfer course still waiting for its BU match (elective credit). */
+export const creditCounts = (e: HistoryEntry) => (!!e.code || e.source === "transfer") && e.status !== "failed" && e.status !== "withdrawn";
+
+/** Where credit from before BU came from. */
+export const BEFORE_SOURCES: { value: CourseSource; label: string }[] = [
+  { value: "AP", label: "AP exam" },
+  { value: "IB", label: "IB exam" },
+  { value: "transfer", label: "Transfer course" },
+];
+
+export const beforeBU = (setup: Setup) => setup.history.filter((e) => !e.strm && (e.code || e.source === "transfer"));
+
+/** The code the engine knows an entry by: a transfer course with no BU match yet counts as elective credit under its printed name. */
+export const historyCode = (e: Pick<HistoryEntry, "code" | "printed" | "title">) => e.code || `Transfer: ${e.printed ?? e.title}`;
 
 export function historyStatus(e: HistoryEntry): Status {
   return e.status === "completed" ? "done" : e.status === "in_progress" ? "prog" : "miss";
