@@ -43,17 +43,20 @@ async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promis
   return json as T;
 }
 
+/** A cached, prebuilt list the server answers without loading the catalog. */
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { signal }).catch((e: Error) => {
+    if (e.name === "AbortError") throw e;
+    throw new ApiError("BUPath's server is out of reach right now", 0);
+  });
+  if (!res.ok) throw new ApiError(`BUPath's server had a problem (${res.status})`, res.status);
+  return (await res.json()) as T;
+}
+
 type Student = { student: StudentInput; now?: Strm };
 
 export const api = {
-  programs: async (signal?: AbortSignal) => {
-    const res = await fetch("/api/engine/programs", { signal }).catch((e: Error) => {
-      if (e.name === "AbortError") throw e;
-      throw new ApiError("BUPath's server is out of reach right now", 0);
-    });
-    if (!res.ok) throw new ApiError(`BUPath's server had a problem (${res.status})`, res.status);
-    return (await res.json()) as { programs: ProgramSummary[]; currentCatalogYear: string };
-  },
+  programs: (signal?: AbortSignal) => get<{ programs: ProgramSummary[]; currentCatalogYear: string }>("/api/engine/programs", signal),
   /** Starts the server loading the catalog, so the plan built after setup comes back quickly. */
   warm: () => post<{ warming: boolean }>("/api/engine/warm", {}).catch(() => undefined),
   transcriptFile: (file: File, signal?: AbortSignal) => {
@@ -76,7 +79,7 @@ export const api = {
     post<{ program: string; programId: string; alternatives: AbroadAlternative[] }>("/api/engine/abroad-alternatives", b, signal),
   courses: (codes: string[], signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", { codes }, signal),
   search: (q: { q: string } & SearchFilters & { limit?: number; offset?: number }, signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", q, signal),
-  abroad: (signal?: AbortSignal) => post<{ programs: AbroadProgramSummary[] }>("/api/abroad", {}, signal),
+  abroad: (signal?: AbortSignal) => get<{ programs: AbroadProgramSummary[] }>("/api/abroad", signal),
 };
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");

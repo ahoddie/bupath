@@ -11,7 +11,7 @@ const TERM: Record<string, string> = { fall: "2298", spring: "2301", summer: "23
 test.describe("study abroad", () => {
   test("every BU Study Abroad program fills its term with courses that count", async ({ request }) => {
     test.setTimeout(900_000);
-    const { programs } = (await (await request.post("/api/abroad")).json()) as { programs: Program[] };
+    const { programs } = (await (await request.get("/api/abroad")).json()) as { programs: Program[] };
     expect(programs.length).toBeGreaterThan(150);
     const problems: string[] = [];
     let withCourses = 0;

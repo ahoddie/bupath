@@ -1,8 +1,10 @@
 /**
- * POST /api/abroad: BU Study Abroad programs the engine knows, for the setup
- * chooser. Returns { programs: AbroadProgramSummary[] }.
+ * GET /api/abroad: BU Study Abroad programs the engine knows, for the setup chooser. Returns
+ * { programs: AbroadProgramSummary[] }, cached for a day and prerendered at build time, so the
+ * chooser opens without loading the catalog.
  */
 import "server-only";
+import { cacheLife } from "next/cache";
 import { abroadEntries, abroadLoad } from "@/lib/engine/abroad";
 import { engineData } from "@/lib/engine/node/engine-data";
 
@@ -21,7 +23,7 @@ export interface AbroadProgramSummary {
   place: string | null;
 }
 
-export async function POST() {
+async function abroadList() {
   const { abroadPrograms, catalog } = await engineData();
   const programs: AbroadProgramSummary[] = [...abroadPrograms.values()]
     .map((p) => ({
@@ -35,5 +37,15 @@ export async function POST() {
       place: [p.city, p.country].filter(Boolean).join(", ") || null,
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return Response.json({ programs });
+  return { programs };
+}
+
+async function cachedAbroadList() {
+  "use cache";
+  cacheLife("days");
+  return abroadList();
+}
+
+export async function GET() {
+  return Response.json(await cachedAbroadList());
 }
