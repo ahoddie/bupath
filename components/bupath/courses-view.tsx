@@ -138,7 +138,7 @@ export function CoursesView() {
               );
             })}
             {!browsing && <div className="cs-e sm mu">Search by code or title, or pick a college or BU Hub area, to browse {search.catalogSource ? "every BU course" : "the catalog"}</div>}
-            {browsing && !list.length && !search.loading && !search.error && <div className="cs-e sm mu">Another code, title or filter may find it</div>}
+            {browsing && !list.length && !search.loading && !search.error && <div className="cs-e sm mu">Try another code, title or filter to find it</div>}
             {search.total > search.courses.length && (
               <button className="add" onClick={() => setLimit((l) => l + PAGE)} disabled={search.loading}>
                 <Plus strokeWidth={SW} />{search.loading ? "Loading more" : `Show more · ${search.total - search.courses.length} left`}

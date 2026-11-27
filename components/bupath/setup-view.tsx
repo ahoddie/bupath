@@ -188,7 +188,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
     try {
       const r = await run();
       const history = historyFromTranscript(r);
-      if (!history.length) { setReadError({ msg: `BUPath read ${name} and found zero course lines. The unofficial transcript from the BU Student Link reads best.`, retry: () => read(name, run) }); return; }
+      if (!history.length) { setReadError({ msg: `Try the unofficial transcript from the BU Student Link, since BUPath found zero course lines in ${name}.`, retry: () => read(name, run) }); return; }
       setNotes(r.issues);
       const entry = entryFromHistory(history, setup.entryStrm);
       update({ history, transcriptFile: name, suggested: r.programs.map((p) => p.name), entryStrm: entry, catalogYear: catalogYearFor(entry) });
@@ -208,7 +208,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
   return (
     <section className="setup-s" aria-labelledby="s2">
       <h1 className="h1" id="s2">Your BU courses so far</h1>
-      <p className="mu lede">Courses you have taken, plus AP, transfer and test credit, start your plan off as done.</p>
+      <p className="mu lede">Start your plan with your BU courses and AP, transfer and test credit already marked done.</p>
       {reading && <div className="file"><FileText strokeWidth={SW} /><div><div>{reading}</div><Loading inline>Reading your transcript</Loading></div></div>}
       {readError && <ErrorNote onRetry={readError.retry}>{readError.msg}</ErrorNote>}
       {reading ? null : !file && !entries.length && !manual ? (
@@ -223,7 +223,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
             <button type="button" className="dz" onClick={() => setManual(true)}>
               <PencilLine strokeWidth={SW} />
               <span>Add courses by hand</span>
-              <span className="sm mu">Search the BU catalog, term by term</span>
+              <span className="sm mu">Search the BU catalog term by term</span>
             </button>
           </div>
           <button type="button" className="btn s q new-bu" onClick={() => { const fresh = blankSetup(now).entryStrm; update({ entryStrm: fresh, catalogYear: catalogYearFor(fresh) }); onNext(); }}><Sprout strokeWidth={SW} />I&apos;m new to BU</button>
@@ -297,7 +297,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
         </div>
       )}
       <Privacy />
-      <Footer onBack={onBack} note={file && entries.length ? "Each course from your upload is ready to look over before you continue." : undefined}
+      <Footer onBack={onBack} note={file && entries.length ? "Look over each course from your upload before you continue." : undefined}
         next={<button className="btn pri" type="button" onClick={onNext}>Next</button>} />
     </section>
   );
@@ -381,7 +381,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   return (
     <section className="setup-s" aria-labelledby="s1">
       <h1 className="h1" id="s1">What are you studying?</h1>
-      <p className="mu lede">You can change this at any time.</p>
+      <p className="mu lede">Change this whenever you like.</p>
       <div className="form-grid">
         <Listbox label="First semester" value={termLabel(entry)} options={entryOptions(now).map(termLabel)}
           onChange={(v) => { const s = entryOptions(now).find((x) => termLabel(x) === v)!; update({ entryStrm: s, catalogYear: years.includes(catalogYearFor(s)) ? catalogYearFor(s) : setup.catalogYear, abroad: { ...setup.abroad, strm: "" } }); }} />
@@ -398,7 +398,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
               {suggestions.map((p) => <button type="button" key={p.id} className="btn s" onClick={() => setMajors([...setup.majors, p.id])}>{p.name}</button>)}
             </div>
           )}
-          {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Your plan starts from at least one major</p>}
+          {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Pick at least one major to start your plan</p>}
         </div>
         <Combobox label="Minors" values={setup.minors} options={minors} onChange={(v) => update({ minors: v })} placeholder="Search minors" />
       </div>

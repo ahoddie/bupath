@@ -131,12 +131,14 @@ function SetCard({ set, status, title, audit }: { set: SetAudit; status: (c: str
 }
 
 function NodeRow({ n, depth, status, title }: { n: Node; depth: number; status: (c: string) => Status; title: (c: string) => string | undefined }) {
-  const kids = (n.children ?? []).filter((c) => c.status !== "info" || c.reason);
+  const kids = (n.children ?? []).filter((c) => c.status !== "info" || (c.reason && c.type !== "exclusion"));
   const chosen = kids.filter((c) => c.status !== "not_chosen");
   const others = kids.filter((c) => c.status === "not_chosen");
   const [open, setOpen] = useState(depth === 0 && n.status !== "satisfied" && n.status !== "not_chosen");
   const [showOthers, setShowOthers] = useState(false);
 
+  /* lists of courses that count elsewhere stay out of the way */
+  if (n.status === "info" && n.type === "exclusion") return null;
   if (n.status === "info") {
     return <div className="rq rq-info" style={{ paddingLeft: 14 + depth * 24 }}><span /><span className="sm mu">{n.label}: {n.reason}</span></div>;
   }
@@ -156,7 +158,7 @@ function NodeRow({ n, depth, status, title }: { n: Node; depth: number; status: 
   return (
     <div>
       {hasBody
-        ? <button className="rq" style={{ paddingLeft: 14 + depth * 24 }} aria-expanded={open} onClick={() => setOpen(!open)}>{head}</button>
+        ? <button className={`rq${kids.length ? " rq-sec" : ""}`} style={{ paddingLeft: 14 + depth * 24 }} aria-expanded={open} onClick={() => setOpen(!open)}>{head}</button>
         : <div className="rq" style={{ paddingLeft: 14 + depth * 24 }}>{head}</div>}
       {hasBody && (
         <div className={`exp${open ? " open" : ""}`} inert={!open}>

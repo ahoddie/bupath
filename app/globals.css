@@ -255,6 +255,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 button.rq:hover { background-image: linear-gradient(var(--wash), var(--wash)); }
 .term > .th + .rq { border-top: 0; }
 .rq-n { display: flex; flex-direction: column; }
+/* a requirement that groups others reads as a section: stone band and the heading face */
+.rq.rq-sec { background-color: var(--stone); }
+.rq-sec .rq-n > span:first-child { font: 400 17px/24px var(--serif); }
 .rq-c { text-align: right; }
 .rq .chev { width: 18px; height: 18px; transition: transform var(--t-base) var(--ease); }
 .rq[aria-expanded="true"] .chev { transform: rotate(180deg); }

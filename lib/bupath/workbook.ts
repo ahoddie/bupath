@@ -81,7 +81,7 @@ export function buildWorkbook(setup: Setup, plan: PlanState, info: { get: (code:
     return n.appliedCourses.every((code) => label.includes(squash(code))) ? "" : n.appliedCourses.join(", ");
   };
   const walk = (n: NodeResult, depth: number) => {
-    if (n.status === "not_chosen") return;
+    if (n.status === "not_chosen" || (n.status === "info" && n.type === "exclusion")) return;
     const s = NODE[n.status];
     if (depth > 0) req.push({ cells: [
       c(`${"   ".repeat(depth - 1)}${n.label}`),
@@ -102,7 +102,7 @@ export function buildWorkbook(setup: Setup, plan: PlanState, info: { get: (code:
   const hub: Row[] = [{ cls: "hd", cells: ["Area", "Units", "Counted", "Courses", "Status"].map((x) => c(x)) }];
   const hubSet = audit?.sets.find((x) => x.layer === "hub");
   const hubWalk = (n: NodeResult, depth: number) => {
-    if (n.status === "not_chosen") return;
+    if (n.status === "not_chosen" || (n.status === "info" && n.type === "exclusion")) return;
     const s = NODE[n.status];
     const leaf = !n.children?.length;
     if (depth > 0) hub.push({ cls: leaf ? undefined : "tr", cells: [c(n.label, undefined, leaf ? "text" : "tn"), c(leaf ? n.neededCourses || null : null, undefined, "num"), c(leaf ? n.appliedCourses.length || null : null, undefined, "num"), c(n.appliedCourses.join(", "), undefined, "mu"), c(s.text, undefined, "status", { st: s.st })] });

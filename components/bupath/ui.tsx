@@ -162,7 +162,7 @@ export function CoursePicker({ label, onPick, autoFocus, hub, skip }: {
               </button>
             </li>
           ))}
-          {!hits.length && !r.loading && <li className="sm mu pick-e">Another code or title may find it</li>}
+          {!hits.length && !r.loading && <li className="sm mu pick-e">Try another code or title to find it</li>}
         </ul>
       )}
     </div>

@@ -62,7 +62,7 @@ export function ExportView() {
                     <button aria-pressed={format === "xlsx"} onClick={() => setFormat("xlsx")}>Excel</button>
                     <button aria-pressed={format === "csv"} onClick={() => setFormat("csv")}>CSV</button>
                   </div>
-                  <span className="sm mu">{format === "xlsx" ? "Opens in Excel, Numbers and Google Sheets" : "Schedule sheet, values only"}</span>
+                  <span className="sm mu">{format === "xlsx" ? "Open it in Excel, Numbers or Google Sheets" : "Schedule sheet, values only"}</span>
                 </div>
               </div>
               {error && <ErrorNote onRetry={exportFile}>{error}</ErrorNote>}
