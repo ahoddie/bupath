@@ -48,6 +48,7 @@ flowchart LR
 ### Engine (`lib/engine/`)
 
 - **Requirement builder:** every requirement for a college and set of programs, with the right Hub track for first-years and transfers.
+- **Bulletin years:** the 2022-23 through 2026-27 Bulletins each have their own programs and university, Hub and college layers, so a student plans under the year they entered. A program missing from the year picked comes from the nearest year that has it, with a note saying which.
 - **Audit:** matches courses to requirements so a course that can count twice is used well.
 - **Offering prediction:** each course's chance of running in a future term, from its schedule since Fall 2022.
 - **Planner:** fills every term in prerequisite order with about two major courses, one Hub or college course and one elective, keeping Bulletin timing and finishing on time where it fits. Each fall and spring before the last holds the 3, 4 or 5 courses the student picked, pulling a later course forward before adding an elective. CGS students get the two-year core first, and a junior transfer gets two years.
@@ -80,3 +81,5 @@ Full details: [lib/engine/README.md](lib/engine/README.md) · [lib/engine/transc
 ```bash
 npm test
 ```
+
+`lib/engine/__tests__/older-bulletins.real.test.ts` checks that each older Bulletin year resolves its own programs and layers, and plans 40 majors across schools from every year.
