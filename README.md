@@ -1,6 +1,4 @@
-<p align="center"><img src="public/img/bupath-logo.svg" width="96" alt="BUPath logo"></p>
-
-<h1 align="center">BUPath</h1>
+<h1 align="center"><img src="public/img/bupath-logo.gif" width="360" alt="BUPath"></h1>
 
 <p align="center">Plan every BU semester to graduation, with your major, the Hub and your college's requirements in one place.</p>
 
@@ -49,21 +47,11 @@ flowchart LR
 
 ### Engine (`lib/engine/`)
 
-- **Requirement builder:** turns a catalog year, college and programs into every requirement a student has, and blocks combinations BU doesn't allow.
-- **Input checks:** flags history that doesn't add up, like gaps between semesters, wrong credits or duplicates.
-- **Audit:** matches courses to requirements with an optimal assignment, so a course that can count twice is used well, and reports what's done, planned and missing.
-- **Credit check:** compares the credits the programs need with the room left before graduation.
-- **Offering prediction:** a calibrated model of each course's schedule history since Fall 2022 that gives its chance of running in a future term.
-- **Planner:** builds the plan term by term in prerequisite order, within the credit limits, in terms where courses are likely to run. It aims for about two major courses, one college or Hub course and one elective a term.
-  - **Hub courses:** chosen together, fewest courses first, favoring the departments of the student's majors and minors and then intro courses that run often. A Hub pick stays in a language the student already takes.
-  - **Electives:** caps inside a list hold, an all-500-level list takes 500-level courses, and a course listed for several terms or units repeats.
-  - **Timing:** writing seminars in year 1, languages back to back, capstones in the final year, 500-level courses from year 3. A course that lands outside its Bulletin timing gets moved into a term that fits, shifting other courses to make room. A spring entrant's first year is their first spring and fall.
-  - **On time:** before adding a term, the planner moves courses into regular terms along short chains. The engineering majors fit in eight terms.
-  - **Standing:** a course that needs junior or senior standing gets the credits for it by its term.
-  - **Transfers:** 32 transfer credits count as a year, so a junior transfer starts in year 3 with two years to graduation and the Hub's transfer requirements. Transfer courses count toward the degree and the major, and AP and IB exams also count toward the Hub.
-  - **Requirement versions:** a program with versions before and after Fall 2025 uses the one that matches the first term. Wheelock's SED and WED codes count as the same course.
-- **College of General Studies:** CGS students start in January, so a "Fall 2026" entry starts classes in January 2027. The plan places the two-year core with its London or Boston summer, reaches the 63 units needed to continue, starts the major in year 3 and aims for graduation in spring of year 4.
-- **Schedule checks:** lists problems such as prerequisite order, credit load, unlikely terms, missing requirements and graduating late.
+- **Requirement builder:** every requirement for a college and set of programs, with the right Hub track for first-years and transfers.
+- **Audit:** matches courses to requirements so a course that can count twice is used well.
+- **Offering prediction:** each course's chance of running in a future term, from its schedule since Fall 2022.
+- **Planner:** fills every term in prerequisite order with about two major courses, one Hub or college course and one elective, keeping Bulletin timing and finishing on time where it fits. CGS students get the two-year core first, and a junior transfer gets two years.
+- **Checks:** history that doesn't add up before planning, and schedule problems after.
 
 **API:** `POST /api/engine/<op>` for status, programs, transcript import, input checks, audit, credit check, plan, plan checks, offerings, `late-options`, `hub-alternatives` and `elective-alternatives`. The catalog loads once per server. An audit takes a few milliseconds and a full plan about a third of a second.
 
