@@ -82,3 +82,22 @@ Full details: [lib/engine/README.md](lib/engine/README.md) · [lib/engine/transc
 ```bash
 npm test
 ```
+
+The browser tests in `e2e/` walk through the main flows in Playwright: a new student's plan, five courses a semester, a major with a minor, moving a course, a returning visit, Start over, Progress, Courses, all three exports, every study abroad program and honors in the major.
+
+```bash
+npm run e2e
+```
+
+That builds the app and serves it on port 3210. To test a server that's already running, set `E2E_BASE_URL=http://localhost:3000`.
+
+## Deploying
+
+On Vercel, BUPath reads its catalog from Supabase. Load the data with the package in `bupath-data/supabase-upload` (its README walks through it), then add two environment variables to the Vercel project:
+
+```
+BUPATH_SUPABASE_URL=https://<project-ref>.supabase.co
+BUPATH_SUPABASE_KEY=<the publishable or anon key>
+```
+
+`npm run build` is the build command, and the app needs no other settings.
