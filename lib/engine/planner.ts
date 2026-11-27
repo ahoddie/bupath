@@ -1634,6 +1634,39 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     flags.push({ code: "UNRESOLVED_REQUIREMENT", courses: [], strm: t.strm, reason: ph.label });
   }
 
+  // a numbered pair in one level (EN 580 and EN 581, MA 401 and MA 402) runs part 1 before part 2:
+  // a pair planned the other way round trades terms
+  for (const a of [...placedAt.keys()]) {
+    const pa = parseCode(a);
+    if (!pa || lockedCodes.has(a)) continue;
+    for (const b of [...placedAt.keys()]) {
+      const pb = parseCode(b);
+      if (!pb || b === a || lockedCodes.has(b) || pb.school !== pa.school || pb.dept !== pa.dept || pb.numeric !== pa.numeric + 1) continue;
+      if (Math.floor(pa.numeric / 100) !== Math.floor(pb.numeric / 100) || placedAt.get(a)! <= placedAt.get(b)!) continue;
+      const ta = termOf(placedAt.get(a)!), tb = termOf(placedAt.get(b)!);
+      if (!ta || !tb || ta.kind !== "regular" || tb.kind !== "regular") continue;
+      const ia = ta.items.findIndex((i) => i.code === a), ib = tb.items.findIndex((i) => i.code === b);
+      if (ia < 0 || ib < 0 || ta.items[ia].credits !== tb.items[ib].credits) continue;
+      const [xa, xb] = [ta.items[ia], tb.items[ib]];
+      const swap = (x: typeof xa, y: typeof xb, sa: Strm, sb: Strm) => {
+        ta.items[ia] = y;
+        tb.items[ib] = x;
+        placedAt.set(a, sa);
+        placedAt.set(b, sb);
+      };
+      swap(xa, xb, tb.strm, ta.strm);
+      const broken = [a, b].some((c) => !prereqOk(c, placedAt.get(c)!) || dependents(c).some((d) => placedAt.has(d) && !prereqOk(d, placedAt.get(d)!)));
+      if (broken || coreqOf(a).length || coreqOf(b).length) {
+        swap(xb, xa, ta.strm, tb.strm);
+        continue;
+      }
+      xa.probability = offering(a, tb.strm).probability;
+      xb.probability = offering(b, ta.strm).probability;
+      xa.reason = describe(a, tb, offering(a, tb.strm));
+      xb.reason = describe(b, ta, offering(b, ta.strm));
+    }
+  }
+
   // credits an abroad term still has: a program with a course list holds coursework slots, one with none
   // holds a course for each of its areas of study
   const programNames = student.programs.filter((p) => p.layer !== "hub" && p.layer !== "university").map((p) => p.name);

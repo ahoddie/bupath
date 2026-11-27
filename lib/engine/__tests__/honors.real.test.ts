@@ -56,6 +56,18 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("departmental ho
     expect(listed?.forPrograms).toEqual(["cas-ba-economics"]);
   });
 
+  it("plans a numbered two-part sequence in order: English EN 580 then EN 581, Mathematics MA 401 then MA 402", () => {
+    for (const [major, hon, a, b] of [
+      ["cas-ba-english", "cas-honors-ba-english", "CAS EN 580", "CAS EN 581"],
+      ["cas-ba-mathematics", "cas-honors-ba-mathematics", "CAS MA 401", "CAS MA 402"],
+    ]) {
+      const r = runPlan(data, request("cas", major, hon));
+      const at = (code: string) => r.plan.terms.find((t) => t.items.some((i) => i.code === code))?.strm;
+      expect(at(a), `${hon} ${a}`).toBeDefined();
+      expect(at(a)! < at(b)!, `${hon}: ${a} in ${at(a)}, ${b} in ${at(b)}`).toBe(true);
+    }
+  });
+
   it("asks for the honors program's own major", () => {
     const r = runPlan(data, request("cas", "cas-ba-history", "cas-honors-ba-economics"));
     expect(r.requirements.issues.map((i) => i.code)).toContain("HONORS_MAJOR_MISSING");
