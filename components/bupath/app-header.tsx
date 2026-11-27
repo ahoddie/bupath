@@ -59,7 +59,7 @@ export function PlanMenu() {
           ) : (
             <>
               <button role="menuitem" className="opt" onClick={() => go("/setup")}><FileText strokeWidth={SW} />Transcript and programs</button>
-              <button role="menuitem" className="opt" onClick={() => setConfirm(true)}><RotateCcw strokeWidth={SW} />Start over</button>
+              <button role="menuitem" className="opt" onClick={() => { router.prefetch("/"); setConfirm(true); }}><RotateCcw strokeWidth={SW} />Start over</button>
             </>
           )}
         </div>

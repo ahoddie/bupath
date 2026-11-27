@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import Image from "next/image";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, CalendarRange, Download, Laptop, ListChecks, Search } from "lucide-react";
 import { useApp, useHydrated } from "../../lib/bupath/store";
@@ -17,6 +17,12 @@ export function Privacy() {
       <div><span>Privacy built-in</span><span className="sm mu">Your transcript and plan are local to your browser. BUPath saves zero documents you upload.</span></div>
     </div>
   );
+}
+
+/** The button's words switch to "Opening…" the moment it is pressed, while the next page loads. */
+function CtaLabel({ text }: { text: string }) {
+  const { pending } = useLinkStatus();
+  return <span aria-live="polite">{pending ? "Opening…" : text}</span>;
 }
 
 export function HomeView() {
@@ -51,7 +57,7 @@ export function HomeView() {
             <h1 className="d">Welcome to BUPath</h1>
             <p className="mu home-lede">Design your BU course list with confidence, meeting the requirements for your major, hub, and college with flexibility. Scope programs and study abroad with no login required. Brought to you by StuGov IT.</p>
             <div className="row home-cta">
-              <Link className="btn pri big" href="/setup">{started ? "Continue your plan" : "Plan my courses"}<ArrowRight strokeWidth={SW} /></Link>
+              <Link className="btn pri big" href="/setup"><CtaLabel text={started ? "Continue your plan" : "Plan my courses"} /><ArrowRight strokeWidth={SW} /></Link>
             </div>
             <p className="credit">Photo: Fletcher6, CC BY-SA 3.0</p>
           </div>
