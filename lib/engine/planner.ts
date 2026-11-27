@@ -139,7 +139,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const { catalog, student, offering } = input;
   const prefs = student.prefs;
   const threshold = input.options?.threshold ?? prefs.offeringThreshold ?? 0.5;
-  const maxExtra = input.options?.maxExtraTerms ?? 4;
+  // room past the target: three more years, so a heavy double degree still gets every course a term
+  const maxExtra = input.options?.maxExtraTerms ?? 6;
   const cpc = BU_RULES.creditsPerCourse;
   const gradId = student.accelerated?.gradSetId;
   const gradStart = student.accelerated?.gradStartStrm;
@@ -1077,7 +1078,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
       const timed = (c: string) => rulesOf(c).some((r) => !LEVEL_RULE_IDS.has(r.id));
       const timedSwap = (c: string) => timed(code) && !timed(c) && !coreqHolders(c).length;
       const movable = t.items
-        .filter((i) => i.code && !i.locked && chosen.has(i.code) && !coreCodes.has(i.code) && !coreqOf(i.code).length &&
+        // a corequisite of the course coming in stays beside it
+        .filter((i) => i.code && !i.locked && chosen.has(i.code) && !coreCodes.has(i.code) && !coreqOf(i.code).length && !coreqOf(code).includes(i.code) &&
           (chosen.get(i.code)!.rank >= w.rank || introSwap(i.code) || timedSwap(i.code)))
         .sort((a, b) => (chosen.get(b.code!)!.rank - chosen.get(a.code!)!.rank) || a.code!.localeCompare(b.code!));
       for (const m of movable) {
