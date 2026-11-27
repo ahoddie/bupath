@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, EllipsisVertical, FileText, Pencil, PencilLine, Plane, Sprout, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Check, ChevronDown, EllipsisVertical, FileText, MessagesSquare, Pencil, PencilLine, Plane, Sprout, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { api, errorText, type CapacityResult, type InputIssue, type LateOption, type LatePlan, type ProgramSummary, type StudentInput, type TranscriptResponse } from "../../lib/bupath/api";
 import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
@@ -612,6 +612,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
       {checks.error && <div className="rv-c"><ErrorNote onRetry={checks.retry}>{checks.error}</ErrorNote></div>}
       {cap && !checks.loading && <Capacity cap={cap} />}
       {issues.length > 0 && !checks.loading && <InputIssues issues={issues} />}
+      <div className="priv adv"><MessagesSquare strokeWidth={SW} aria-hidden="true" /><div><span>BUPath is a recommendation</span><span className="sm mu">Check this plan with your BU academic advisor before registering for courses.</span></div></div>
 
       {confirm && cap && over && !late && <OverCapacity cap={cap} setup={setup} onCancel={() => setConfirm(false)} />}
       {late?.r.late && <LatePlanChoice late={late.r.late} student={late.student} busy={building} onChoose={choose} />}

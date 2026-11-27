@@ -479,6 +479,7 @@ label.btn:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offs
 .stp .dn { color: var(--ink); }
 .setup-s { display: grid; }
 .setup-s > .priv { margin-top: 24px; }
+.setup-s > .priv.adv { margin-top: 16px; background: var(--stone); }
 .setup-s .lede { max-width: none; }
 .setup-f { justify-content: space-between; margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--ink); }
 .setup-n { display: flex; align-items: center; gap: 16px; text-align: right; }
