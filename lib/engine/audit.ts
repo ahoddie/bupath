@@ -27,7 +27,7 @@ import {
   isUnresolvedFilter,
   matchesFilter,
   nodeName,
-  sameCourse,
+  renamedCode,
 } from "./rules";
 import type {
   Catalog,
@@ -545,10 +545,40 @@ interface SolveContext {
   setId?: string;
 }
 
+/** A leaf list's named courses as sets, built once per list: a long elective list is checked by lookup, not by scanning. */
+interface LeafIndex {
+  catalog: Catalog;
+  /** The codes the list names. */
+  named: Set<string>;
+  /** The named codes, their renamed codes and their cross-listings: what `sameCourse(named, taken)` accepts by the named side. */
+  accepted: Set<string>;
+  patterns: PatternFilter[];
+}
+const leafIndexes = new WeakMap<Leaf[], LeafIndex>();
+
+function leafIndex(leaves: Leaf[], catalog: Catalog): LeafIndex {
+  const hit = leafIndexes.get(leaves);
+  if (hit && hit.catalog === catalog) return hit;
+  const named = new Set<string>(), accepted = new Set<string>(), patterns: PatternFilter[] = [];
+  for (const l of leaves) {
+    if (l.kind !== "course") { patterns.push(l.filter); continue; }
+    named.add(l.code);
+    accepted.add(l.code);
+    const r = renamedCode(l.code);
+    if (r) accepted.add(r);
+    for (const x of catalog.get(l.code)?.crossListings ?? []) accepted.add(x);
+  }
+  const idx = { catalog, named, accepted, patterns };
+  leafIndexes.set(leaves, idx);
+  return idx;
+}
+
 function leafMatch(code: string, leaves: Leaf[], catalog: Catalog): boolean {
-  return leaves.some((l) =>
-    l.kind === "course" ? sameCourse(l.code, code, catalog) : matchesFilter(code, l.filter, catalog),
-  );
+  const idx = leafIndex(leaves, catalog);
+  if (idx.accepted.has(code)) return true;
+  // cross-listed the other way: the taken course lists the named one
+  if (idx.named.size && catalog.get(code)?.crossListings.some((x) => idx.named.has(x))) return true;
+  return idx.patterns.some((f) => matchesFilter(code, f, catalog));
 }
 
 function slotAccepts(slot: Slot, code: string, catalog: Catalog): "direct" | Gate | null {
@@ -629,7 +659,7 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
       // a slot that names the course comes first, then other patterns, and "any course" electives last,
       // so a broader slot it also fits stays open for another course
       // within one slot, the course it names outranks a course that only fits its pattern (French 212 before a later French course)
-      const named = s.leaves.some((l) => l.kind === "course" && sameCourse(l.code, c.code, catalog)) ? 0.05 : 0;
+      const named = how === "direct" && leafIndex(s.leaves, catalog).accepted.has(c.code) ? 0.05 : 0;
       if (how === "direct") direct.push({ key: c.key, slot: s.id, h: g.addEdge(v, slotNode.get(s.id)!, 1, reward - narrowness(s) - named) });
       else if (how && !gatesUsed.has(how.id)) {
         gatesUsed.add(how.id);

@@ -31,8 +31,9 @@ const RENAMED: Record<string, string> = { SED: "WED", WED: "SED" };
 
 /** The same course under the school's other prefix (SED ED 410 for WED ED 410), if the school was renamed. */
 export function renamedCode(code: string): string | null {
-  const m = /^([A-Z]{3}) (.+)$/.exec(code);
-  return m && RENAMED[m[1]] ? `${RENAMED[m[1]]} ${m[2]}` : null;
+  if (code[3] !== " ") return null;
+  const to = RENAMED[code.slice(0, 3)];
+  return to ? `${to}${code.slice(3)}` : null;
 }
 
 export function sameCourse(wanted: string, taken: string, catalog: Catalog): boolean {
