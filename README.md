@@ -96,11 +96,15 @@ That builds the app and serves it on port 3210. To test a server that's already 
 
 ## Deploying
 
-On Vercel, BUPath reads its catalog from Supabase. Load the data with the package in `bupath-data/supabase-upload` (its README walks through it), then add two environment variables to the Vercel project:
+On Vercel, BUPath reads its catalog from Supabase. The catalog is already loaded into the Supabase project from the package in `bupath-data/supabase-upload` (its README walks through a fresh load).
+
+**Before deploying, add these two values** to the Vercel project under Settings → Environment Variables:
 
 ```
-BUPATH_SUPABASE_URL=https://<project-ref>.supabase.co
-BUPATH_SUPABASE_KEY=<the publishable or anon key>
+BUPATH_SUPABASE_URL=https://oxvtfzphfkmdnkijyisl.supabase.co
+BUPATH_SUPABASE_KEY=<the publishable key>
 ```
+
+The publishable key (it starts with `sb_publishable_`) is under Project Settings → API Keys in Supabase. Running locally, the same two lines go in `.env.local`, which git leaves out of every commit, so each place that runs BUPath gets the values set on its own.
 
 `npm run build` is the build command, and the app needs no other settings.
