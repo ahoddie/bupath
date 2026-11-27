@@ -13,7 +13,7 @@ import {
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
 import { useAsync } from "../../lib/bupath/use-async";
 import type { CourseSource, Strm } from "../../lib/engine/types";
-import { fieldOf } from "../../lib/engine/requirements";
+import { bulletinYearFor, fieldOf } from "../../lib/engine/requirements";
 import { Brand, PlanMenu } from "./app-header";
 import { Checkbox, Combobox, Listbox } from "./fields";
 import { Privacy } from "./home-view";
@@ -339,6 +339,12 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
     const want = catalogYearFor(setup.entryStrm);
     update({ catalogYear: years.find((y) => y <= want) ?? years[years.length - 1] });
   }, [years.join(","), setup.catalogYear]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* a program missing from the chosen Bulletin year plans under the nearest year that has it */
+  const yearNote = (id: string) => {
+    const p = byId(id);
+    const y = p && p.catalogYears.length ? bulletinYearFor(p.catalogYears, setup.catalogYear) : undefined;
+    return y && y !== setup.catalogYear ? `${y} Bulletin` : undefined;
+  };
   const note = (p: ProgramSummary) => [p.kind !== "major" && p.kind !== "minor" ? KIND_LABEL[p.kind] : null, p.degree, p.hasRules ? null : "Requirements coming soon"].filter(Boolean).join(" · ") || undefined;
   const withSchool = (p: ProgramSummary) => [schoolShort(p.school), note(p)].filter(Boolean).join(" · ");
   const majors = list.filter((p) => MAJOR_KINDS.includes(p.kind) && p.school !== "cgs")
@@ -401,7 +407,7 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
       <div className="stack form-more">
         <div>
           <Combobox label="Majors" values={setup.majors} options={majors} onChange={setMajors} placeholder="Search majors"
-            chipNote={(id) => { const sc = byId(id)?.school; return !sc ? undefined : setup.dualDegree?.includes(id) ? `Dual degree · ${schoolShort(sc)}` : schoolShort(sc); }} />
+            chipNote={(id) => { const sc = byId(id)?.school; return !sc ? undefined : [setup.dualDegree?.includes(id) ? `Dual degree · ${schoolShort(sc)}` : schoolShort(sc), yearNote(id)].filter(Boolean).join(" · "); }} />
           {suggestions.length > 0 && (
             <div className="sugg row">
               <span className="sm mu">From your transcript</span>
@@ -410,7 +416,7 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
           )}
           {tried && !setup.majors.length && <p className="emsg"><TriangleAlert strokeWidth={SW} />Pick at least one major to start your plan</p>}
         </div>
-        <Combobox label="Minors" values={setup.minors} options={minors} onChange={(v) => update({ minors: v })} placeholder="Search minors" />
+        <Combobox label="Minors" values={setup.minors} options={minors} onChange={(v) => update({ minors: v })} placeholder="Search minors" chipNote={yearNote} />
       </div>
       <div className="xbox">
         <button type="button" className={`xhead${extra ? " open" : ""}`} aria-expanded={extra} onClick={() => setExtra(!extra)}><span>Optional <span className="xhead-n">(Honors college, ROTC, study abroad and more)</span></span><ChevronDown className="chev" strokeWidth={SW} /></button>
@@ -449,7 +455,7 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
                   <div className="xtra-b hon-opts" role="group" aria-labelledby="hon-l">
                     {honors.map((H) => (
                       <Checkbox key={H.id} checked={setup.special.includes(H.id)} onChange={(v) => update({ special: v ? [...setup.special, H.id] : setup.special.filter((x) => x !== H.id) })}>
-                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{H.forPrograms ? byId(H.forPrograms.find((id) => setup.majors.includes(id)) ?? "")?.name : schoolName(H.school)}</span></span>
+                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{[H.forPrograms ? byId(H.forPrograms.find((id) => setup.majors.includes(id)) ?? "")?.name : schoolName(H.school), yearNote(H.id)].filter(Boolean).join(" · ")}</span></span>
                       </Checkbox>
                     ))}
                   </div>

@@ -1643,11 +1643,11 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     if (left <= 0) continue;
     const p = t.abroad;
     if (p && !p.offeredCourses.length) {
-      for (const ph of abroadPlaceholders(p, left, programNames)) addPlaceholder(t, ph.label, ph.credits, `One of your ${p.name} courses.`);
+      for (const ph of abroadPlaceholders(p, left, programNames)) addPlaceholder(t, ph.label, ph.credits, `A placeholder for one of your ${p.name} courses. ${p.name} publishes its course list itself, so this slot holds the credits until you choose a course there.`);
       continue;
     }
     for (let n = left; n > 0; n -= Math.min(cpc, n))
-      addPlaceholder(t, `Study abroad coursework: ${p?.name ?? ""}`.trim(), Math.min(cpc, n), `Chosen with the ${p?.name ?? "abroad"} program.`);
+      addPlaceholder(t, `Placeholder: study abroad course${p?.name ? `, ${p.name}` : ""}`, Math.min(cpc, n), `A placeholder for a course you choose with the ${p?.name ?? "abroad"} program. It holds the credits until you pick one.`);
   }
 
   // free electives toward 128, spread across terms: each goes to the regular term

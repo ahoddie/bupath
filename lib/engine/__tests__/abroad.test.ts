@@ -98,7 +98,7 @@ describe("study abroad terms", () => {
     expect(t.items.every((i) => !i.code)).toBe(true);
     expect(t.items.reduce((n, i) => n + i.credits, 0)).toBe(16);
     // the student's own major comes first
-    expect(t.items[0].placeholder).toBe("Study abroad course: Computer Science");
+    expect(t.items[0].placeholder).toBe("Placeholder: Computer Science course abroad");
     expect(abroadPlaceholders(auckland, 10, []).map((p) => p.credits)).toEqual([4, 4, 2]);
   });
 

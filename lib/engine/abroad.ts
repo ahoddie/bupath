@@ -18,7 +18,7 @@
  *    units, then lower numbers.
  *
  * A program whose pages list no BU courses holds placeholders at its credit
- * load, named for the areas of study it offers.
+ * load, named for the areas of study it offers and labeled "Placeholder:".
  */
 import type { OpenSlot } from "./audit";
 import { parseCode } from "./rules";
@@ -218,7 +218,7 @@ export function abroadPlaceholders(p: AbroadProgram, credits: number, programNam
   for (let i = 0; left > 0; i++) {
     const n = Math.min(BU_RULES.creditsPerCourse, left);
     const area = areas.length ? areas[i % areas.length] : null;
-    out.push({ label: area ? `Study abroad course: ${area}` : `Study abroad course: ${p.name}`, credits: n });
+    out.push({ label: area ? `Placeholder: ${area} course abroad` : `Placeholder: ${p.name} course`, credits: n });
     left -= n;
   }
   return out;

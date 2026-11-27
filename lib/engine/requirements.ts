@@ -109,6 +109,11 @@ export const DUAL_DEGREE_CREDITS = 160;
 
 // ---------------------------------------------------------------- helpers
 
+/** The Bulletin year a program's requirements come from: the year asked for, else the nearest it has. */
+export function bulletinYearFor(years: string[], year: string): string | undefined {
+  return pickYear(years.map((catalog_year) => ({ catalog_year })), year)?.catalog_year;
+}
+
 const startYear = (y: string) => Number(y.slice(0, 4));
 
 /** The file for the requested year, else the nearest year (a newer Bulletin wins a tie). */

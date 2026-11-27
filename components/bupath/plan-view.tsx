@@ -141,7 +141,7 @@ export function PlanView() {
   }
 
   const titleOf = (it: UiItem) => (it.code ? info.get(it.code)?.title ?? "" : it.placeholder ?? "Open slot");
-  const codeText = (it: UiItem) => (it.code ? it.code : /advisor/i.test(it.placeholder ?? "") ? "To confirm" : /abroad|coursework/i.test(it.placeholder ?? "") ? "Abroad" : "Open");
+  const codeText = (it: UiItem) => (it.code ? it.code : /advisor/i.test(it.placeholder ?? "") ? "To confirm" : /^Placeholder:/.test(it.placeholder ?? "") ? "Placeholder" : "Open");
 
   function itemRow(it: UiItem, where: Where) {
     const issues = it.code ? courseIssues(plan.issues, it.code, where === RAIL ? undefined : where) : [];
@@ -458,7 +458,7 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
   const abroadTerm = where === RAIL ? undefined : plan.terms.find((t) => t.strm === where && t.kind === "abroad");
   return (
     <div className="cd">
-      <div className="cd-h"><span className="code">{item.code ?? (abroadTerm ? "Abroad" : "Open slot")}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
+      <div className="cd-h"><span className="code">{item.code ?? (/^Placeholder:/.test(item.placeholder ?? "") ? "Placeholder" : "Open slot")}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
       <div className="h2">{title}</div>
       <div className="sm mu">{item.credits} credits · {termText}{abroadTerm ? (abroadTerm.abroadProgramName ? ` · ${abroadTerm.abroadProgramName}` : "") : item.probability != null && !Number.isNaN(item.probability) ? ` · ${pct(item.probability)} chance BU offers it then` : ""}</div>
       {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}

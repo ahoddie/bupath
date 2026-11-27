@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fromEngine, honorsOffered } from "../model";
+import { blankSetup, fromEngine, honorsOffered } from "../model";
+import { termLabel } from "@/lib/engine/terms";
 
 describe("fromEngine", () => {
   it("puts each course an open requirement still needs in To place", () => {
@@ -28,5 +29,15 @@ describe("honorsOffered", () => {
     expect(honorsOffered({ kind: "honors", school: "questrom" }, ["cas-ba-economics"], "cas")).toBe(false);
     expect(honorsOffered({ kind: "honors", school: "khc" }, ["cas-ba-economics"], "cas")).toBe(false);
     expect(honorsOffered({ kind: "major", school: "cas" }, [], "cas")).toBe(false);
+  });
+});
+
+describe("a new student's first term", () => {
+  const first = (iso: string) => termLabel(blankSetup(new Date(iso)).entryStrm);
+  it("is the next semester, moving forward as each one starts", () => {
+    expect(first("2026-11-26T12:00:00")).toBe("Spring 2027");
+    expect(first("2027-01-20T12:00:00")).toBe("Fall 2027");
+    expect(first("2027-06-15T12:00:00")).toBe("Fall 2027");
+    expect(first("2027-09-05T12:00:00")).toBe("Spring 2028");
   });
 });

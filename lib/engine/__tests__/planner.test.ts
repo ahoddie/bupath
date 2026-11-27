@@ -127,7 +127,7 @@ describe("planner", () => {
     const t = rr.plan.terms.find((x) => x.strm === "2271")!;
     expect(t.kind).toBe("abroad");
     expect(t.items.filter((i) => i.code).every((i) => i.code === "CAS HI 101")).toBe(true);
-    expect(t.items.some((i) => i.placeholder?.startsWith("Study abroad coursework"))).toBe(true);
+    expect(t.items.some((i) => i.placeholder?.startsWith("Placeholder: study abroad course"))).toBe(true);
   });
 
   it("plans a 4+1 graduate year after the bachelor's", () => {
