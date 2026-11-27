@@ -310,7 +310,10 @@ returns `{ plan, audit }`.
    credits; free electives fill terms toward 128, each in the term with the
    fewest elective-or-minor courses (then the fewest courses, then the
    earliest), so they spread out instead of piling up at the end; every fall
-   and spring term up to graduation is topped up to full time. A course that
+   and spring term before the last one then holds the load the student picked
+   (3, 4 or 5 courses): a light term first pulls a course forward from the
+   latest term it fits from (prerequisites, offering, timing and order all
+   still hold), and takes a free elective when none does. A course that
    needs junior or senior standing gets free electives before it until the
    credits reach that standing, and a CGS plan's core terms take free
    electives (short ones for a small gap) until the core years reach 63 units.

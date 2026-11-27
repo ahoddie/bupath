@@ -50,7 +50,7 @@ flowchart LR
 - **Requirement builder:** every requirement for a college and set of programs, with the right Hub track for first-years and transfers.
 - **Audit:** matches courses to requirements so a course that can count twice is used well.
 - **Offering prediction:** each course's chance of running in a future term, from its schedule since Fall 2022.
-- **Planner:** fills every term in prerequisite order with about two major courses, one Hub or college course and one elective, keeping Bulletin timing and finishing on time where it fits. CGS students get the two-year core first, and a junior transfer gets two years.
+- **Planner:** fills every term in prerequisite order with about two major courses, one Hub or college course and one elective, keeping Bulletin timing and finishing on time where it fits. Each fall and spring before the last holds the 3, 4 or 5 courses the student picked, pulling a later course forward before adding an elective. CGS students get the two-year core first, and a junior transfer gets two years.
 - **Checks:** history that doesn't add up before planning, and schedule problems after.
 
 **API:** `POST /api/engine/<op>` for status, programs, transcript import, input checks, audit, credit check, plan, plan checks, offerings, `late-options`, `hub-alternatives` and `elective-alternatives`. The catalog loads once per server. An audit takes a few milliseconds and a full plan about a third of a second.
