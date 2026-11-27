@@ -23,7 +23,7 @@ export function ExportView() {
   const codes = useMemo(() => [...new Set([...plannedItems(plan).map((x) => x.item.code), ...setup.history.map((e) => e.code)].filter((c): c is string => !!c))], [plan, setup]);
   const info = useCourseInfo(codes);
   const sheets = useMemo(() => buildWorkbook(setup, plan, info), [setup, plan, info]);
-  const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
+  const [format, setFormat] = useState<"xlsx" | "pdf" | "csv">("xlsx");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,6 +32,13 @@ export function ExportView() {
     setError(null);
     try {
       if (format === "csv") { save("bupath-schedule.csv", scheduleCsv(sheets), "text/csv"); return; }
+      if (format === "pdf") {
+        const [lib, { planPdf }] = await Promise.all([import("pdf-lib"), import("../../lib/bupath/pdf")]);
+        const day = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+        const bytes = await planPdf(lib, sheets, "Your BU plan", `Planned with BUPath on ${day}`);
+        save("bupath-plan.pdf", bytes as BlobPart, "application/pdf");
+        return;
+      }
       const ExcelJS = (await import("exceljs")).default;
       const bytes = await workbookBytes(ExcelJS, sheets);
       save("bupath-plan.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -60,15 +67,16 @@ export function ExportView() {
                 <div className="row">
                   <div className="seg" role="group" aria-labelledby="fmt">
                     <button aria-pressed={format === "xlsx"} onClick={() => setFormat("xlsx")}>Excel</button>
+                    <button aria-pressed={format === "pdf"} onClick={() => setFormat("pdf")}>PDF</button>
                     <button aria-pressed={format === "csv"} onClick={() => setFormat("csv")}>CSV</button>
                   </div>
-                  <span className="sm mu">{format === "xlsx" ? "Open it in Excel, Numbers or Google Sheets" : "Schedule sheet, values only"}</span>
+                  <span className="sm mu">{format === "xlsx" ? "Open it in Excel, Numbers or Google Sheets" : format === "pdf" ? "Every sheet, ready to print or share" : "Schedule sheet, values only"}</span>
                 </div>
               </div>
               {error && <ErrorNote onRetry={exportFile}>{error}</ErrorNote>}
             </div>
             <div className="xd-f">
-              <button className="btn s pri" onClick={exportFile} disabled={busy}><Download strokeWidth={SW} />{busy ? "Building…" : format === "xlsx" ? "Export workbook" : "Export CSV"}</button>
+              <button className="btn s pri" onClick={exportFile} disabled={busy}><Download strokeWidth={SW} />{busy ? "Building…" : format === "xlsx" ? "Export workbook" : format === "pdf" ? "Export PDF" : "Export CSV"}</button>
             </div>
           </section>
           <div className="priv">

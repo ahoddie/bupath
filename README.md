@@ -20,7 +20,7 @@ BUPath needs no login. Everything a student enters stays in their own browser, u
 - **Finishing sooner:** a plan past four years shows the ways to finish on time, such as summer terms, a fifth course or skipping a gap semester.
 - **Progress:** what's done, in progress and still to come, requirement by requirement.
 - **Courses:** search the whole catalog or your own courses, filtered by college, department, Hub area, level, usual term and prerequisites.
-- **Export:** a Google Sheets or Excel workbook with the plan by term and a Requirements sheet.
+- **Export:** a Google Sheets or Excel workbook with the plan by term and a Requirements sheet, the same sheets as a PDF ready to print or share, or the schedule as CSV.
 
 Design rules live in `AGENTS.md`.
 
