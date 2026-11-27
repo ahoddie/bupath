@@ -113,10 +113,14 @@ export interface ProgramSummary {
   forPrograms?: string[];
 }
 
+/** Schools whose degrees BUPath plans for: every full-time undergraduate college. Metropolitan College serves part-time and evening students, so its programs stay off the list. */
+const PLANNED_SCHOOL = (school: string) => school !== "met";
+
 /** Programs students can choose, newest Bulletin first per program. */
 export function listPrograms(data: EngineData): { programs: ProgramSummary[]; currentCatalogYear: string } {
   const by = new Map<string, ProgramSummary>();
   for (const p of [...data.library.programs].sort((a, b) => b.catalog_year.localeCompare(a.catalog_year))) {
+    if (!PLANNED_SCHOOL(p.school_id)) continue;
     const s = by.get(p.program_id);
     if (s) s.catalogYears.push(p.catalog_year);
     else {

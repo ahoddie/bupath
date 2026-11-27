@@ -56,6 +56,13 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("departmental ho
     expect(listed?.forPrograms).toEqual(["cas-ba-economics"]);
   });
 
+  it("lists programs from the full-time colleges and leaves out Metropolitan College", () => {
+    const listed = listPrograms(data).programs;
+    expect(data.library.programs.some((p) => p.school_id === "met")).toBe(true);
+    expect(listed.filter((p) => p.school === "met")).toEqual([]);
+    expect(listed.some((p) => p.id === "cas-ba-economics")).toBe(true);
+  });
+
   it("plans a numbered two-part sequence in order: English EN 580 then EN 581, Mathematics MA 401 then MA 402", () => {
     for (const [major, hon, a, b] of [
       ["cas-ba-english", "cas-honors-ba-english", "CAS EN 580", "CAS EN 581"],
