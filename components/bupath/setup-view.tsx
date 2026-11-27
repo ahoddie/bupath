@@ -8,7 +8,7 @@ import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
   blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, yearsAtBU, yearsBefore, creditCounts, BEFORE_SOURCES, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
-  newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
+  honorsOffered, newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
 } from "../../lib/bupath/model";
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
 import { useAsync } from "../../lib/bupath/use-async";
@@ -304,6 +304,7 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
 }
 
 /* ---------- 2. Programs ---------- */
+
 const YEARS: Years[] = [4, 3.5, 3];
 const LOADS: { v: Setup["load"]; label: string }[] = [{ v: 3, label: "3 courses" }, { v: 4, label: "4 courses" }, { v: "overload", label: "5 courses" }];
 const MAJOR_KINDS = ["major", "specialization", "concentration"];
@@ -323,7 +324,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
     const college = byId(ids[0] ?? "")?.school ?? setup.college;
     /* the first major sets the degree school; a later major from another school is a second degree */
     const dualDegree = ids.slice(1).filter((id) => { const sc = byId(id)?.school; return !!sc && sc !== college; });
-    update({ majors: ids, college, dualDegree, special: setup.special.filter((id) => id === khc?.id || byId(id)?.kind === "special" || byId(id)?.school === college) });
+    update({ majors: ids, college, dualDegree, special: setup.special.filter((id) => id === khc?.id || byId(id)?.kind === "special" || honorsOffered(byId(id), ids, college)) });
   };
   const years = [...new Set(list.flatMap((p) => p.catalogYears))].sort().reverse();
   /* the Bulletin BUPath has closest to the entry year, when the entry year's own is not loaded */
@@ -340,7 +341,8 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const majorFields = new Set(setup.majors.map((id) => fieldOf(byId(id)?.name ?? "")).filter(Boolean));
   const minors = list.filter((p) => p.kind === "minor")
     .map((p) => ({ id: p.id, label: p.name, note: withSchool(p), disabled: majorFields.has(fieldOf(p.name)) ? "Same field as your major" : undefined }));
-  const honors = list.filter((p) => p.kind === "honors" && p.school === setup.college);
+  /* school honors with the home college; honors in the major once its major is chosen */
+  const honors = list.filter((p) => honorsOffered(p, setup.majors, setup.college));
   /* programs that sit beside any degree, like ROTC */
   const specials = list.filter((p) => p.kind === "special");
   /* one ROTC choice, then its branch */
@@ -439,7 +441,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
                   <div className="xtra-b hon-opts" role="group" aria-labelledby="hon-l">
                     {honors.map((H) => (
                       <Checkbox key={H.id} checked={setup.special.includes(H.id)} onChange={(v) => update({ special: v ? [...setup.special, H.id] : setup.special.filter((x) => x !== H.id) })}>
-                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{schoolName(H.school)}</span></span>
+                        <span className="rq-n"><span>{H.name}</span><span className="sm mu">{H.forPrograms ? byId(H.forPrograms.find((id) => setup.majors.includes(id)) ?? "")?.name : schoolName(H.school)}</span></span>
                       </Checkbox>
                     ))}
                   </div>

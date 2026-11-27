@@ -1008,11 +1008,20 @@ export function audit(input: AuditInput): AuditResult {
       }
       // steer away from courses a later capped set could also use
       for (const later of sets.slice(idx + 1)) {
-        if (!consumes(later) || shareCap(set, later, cpc, fallbackCap) === Infinity) continue;
+        if (!consumes(later)) continue;
+        const cap = shareCap(set, later, cpc, fallbackCap);
+        if (cap === Infinity) continue;
         const comp = compiled.get(later.id)!;
-        for (const c of pool)
-          if (comp.slots.some((s) => slotAccepts(s, c.code, catalog) !== null))
-            penalty.set(c.key, (penalty.get(c.key) ?? 0) + 5);
+        const own = compiled.get(set.id)!;
+        for (const c of pool) {
+          const fits = comp.slots.filter((s) => slotAccepts(s, c.code, catalog) !== null);
+          if (!fits.length) continue;
+          penalty.set(c.key, (penalty.get(c.key) ?? 0) + 5);
+          // a course the later set names and may not share (an honors thesis beyond the major) is its own:
+          // here it would only fill a broad slot ("one LX course at the 400 level") that another course can fill
+          if (cap === 0 && fits.some((s) => leafIndex(s.leaves, catalog).named.has(c.code)) && !own.slots.some((s) => leafIndex(s.leaves, catalog).named.has(c.code)))
+            sourceGates.set(c.key, { id: `kept-for:${later.id}`, cap: 0 });
+        }
       }
     }
     if (isGrad && gradStart) {

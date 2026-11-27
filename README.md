@@ -16,6 +16,7 @@ Then open [http://localhost:3000](http://localhost:3000).
 BUPath needs no login. Everything a student enters stays in their own browser, under the `localStorage` key `bupath-v4`.
 
 - **Home:** pick a college and programs or read in a transcript, and BUPath fills in every semester to graduation.
+- **Honors in the major:** once a major is chosen, its departmental honors program appears under Optional, with the thesis in the senior year and any honors seminar after its prerequisites.
 - **Plan:** one column per term. Drag a course to move it, or press and hold on a phone. A tap opens the course: what it counts toward, the Hub areas it fills and its chance of running each term. Picks for an elective, a choice list or a Hub area offer other courses that count the same way, each with a Swap button. The summary panel tracks every requirement, and each item under "Still to fit in" opens Courses with that requirement's filters.
 - **Finishing sooner:** a plan past four years shows the ways to finish on time, such as summer terms, a fifth course or skipping a gap semester.
 - **Progress:** what's done, in progress and still to come, requirement by requirement.
@@ -48,7 +49,7 @@ flowchart LR
 ### Engine (`lib/engine/`)
 
 - **Requirement builder:** every requirement for a college and set of programs, with the right Hub track for first-years and transfers.
-- **Audit:** matches courses to requirements so a course that can count twice is used well.
+- **Audit:** matches courses to requirements so a course that can count twice is used well. Honors in the major shares courses with its major where the department allows it, and keeps its thesis as its own where the department asks for work beyond the major.
 - **Offering prediction:** each course's chance of running in a future term, from its schedule since Fall 2022.
 - **Planner:** fills every term in prerequisite order with about two major courses, one Hub or college course and one elective, keeping Bulletin timing and finishing on time where it fits. Each fall and spring before the last holds the 3, 4 or 5 courses the student picked, pulling a later course forward before adding an elective. CGS students get the two-year core first, and a junior transfer gets two years.
 - **Checks:** history that doesn't add up before planning, and schedule problems after.

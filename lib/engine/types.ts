@@ -46,7 +46,16 @@ interface NodeBase {
   overlap?: boolean;
   /** The same condition as `overlap`, as the hand-entered program files spell it. */
   overlay?: boolean;
+  /** When the Bulletin places these courses: in the final year, or inside a window of years ("junior year"). */
+  timing?: NodeTiming | null;
   source_url?: string | null;
+}
+
+/** A requirement's place in the degree, as the program files spell it. */
+export interface NodeTiming {
+  final_year?: boolean;
+  min_year?: number;
+  max_year?: number;
 }
 
 /** One specific course, code as "CAS CS 111". */
