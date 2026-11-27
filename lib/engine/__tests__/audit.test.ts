@@ -113,6 +113,25 @@ describe("audit", () => {
     expect(r.sets[0].root.appliedCourses).toContain("CAS CS 330");
   });
 
+  it("counts a course the list names directly, outside a cap on the rest of its department", () => {
+    // "three CS courses from the list; one may be any other CS course"
+    const set: RequirementSet = {
+      id: "s",
+      layer: "minor",
+      name: "s",
+      policies: [],
+      tree: {
+        type: "credits_from",
+        credits: 12,
+        label: "Three courses",
+        children: [c("CAS CS 210"), c("CAS CS 330"), { type: "max_from", max: 1, label: "One may be any CS course", children: [{ type: "pattern", filter: { school: "CAS", dept: "CS" } }] }],
+      },
+    };
+    const r = run([set], [done("CAS CS 210"), done("CAS CS 330"), done("CAS CS 440")]);
+    expect(r.sets[0].root.status).toBe("satisfied");
+    expect([...r.sets[0].root.appliedCourses].sort()).toEqual(["CAS CS 210", "CAS CS 330", "CAS CS 440"]);
+  });
+
   it("applies exclusions to the enclosing requirement", () => {
     const set: RequirementSet = {
       id: "s",

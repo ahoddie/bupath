@@ -583,6 +583,8 @@ function leafMatch(code: string, leaves: Leaf[], catalog: Catalog): boolean {
 
 function slotAccepts(slot: Slot, code: string, catalog: Catalog): "direct" | Gate | null {
   if (slot.excluded.length && leafMatch(code, slot.excluded, catalog)) return null;
+  // a course the list names counts directly; the cap ("one may be any RN course") holds the rest
+  if (leafIndex(slot.leaves, catalog).named.has(code) && !slot.gates.some((g) => leafIndex(g.leaves, catalog).named.has(code))) return "direct";
   for (const g of slot.gates) if (leafMatch(code, g.leaves, catalog)) return g;
   return leafMatch(code, slot.leaves, catalog) ? "direct" : null;
 }

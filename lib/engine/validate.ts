@@ -411,7 +411,10 @@ function checkCaps(
           });
     }
     if (ch.type === "max_from") {
-      const capped = [...new Set(inScope.filter((x) => leafMatches(ch, x.code, catalog)).map((x) => x.code))].sort();
+      // a course the list names on its own counts directly, outside the cap
+      const listed = new Set(kids.filter((k) => k.type !== "max_from" && k.type !== "exclusion").flatMap((k) => [...coursesNamed(k)]));
+      const own = coursesNamed(ch);
+      const capped = [...new Set(inScope.filter((x) => leafMatches(ch, x.code, catalog) && (own.has(x.code) || !listed.has(x.code))).map((x) => x.code))].sort();
       const value = ch.unit === "credit" ? capped.reduce((s, c) => s + creditsOf(c, catalog), 0) : capped.length;
       if (value > ch.max && !splitFits)
         issues.push({

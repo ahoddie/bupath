@@ -106,6 +106,25 @@ describe("validatePlan", () => {
     expect(issues.find((i) => i.code === "EXCLUSION_VIOLATION")!.courses).toEqual(["CAS CS 350"]);
   });
 
+  it("leaves a course the list names out of the cap on the rest of its department", () => {
+    const set: RequirementSet = {
+      id: "m",
+      layer: "minor",
+      name: "Minor",
+      policies: [],
+      tree: {
+        type: "credits_from",
+        credits: 12,
+        label: "Three courses",
+        children: [c("CAS CS 210"), c("CAS CS 330"), { type: "max_from", max: 1, label: "any CS", children: [{ type: "pattern", filter: { school: "CAS", dept: "CS" } }] }],
+      },
+    };
+    const forM = [{ setId: "m", path: "0" }];
+    const p = plan([term("2268", [item("CAS CS 210", { for: forM }), item("CAS CS 330", { for: forM }), item("CAS CS 440", { for: forM }), ...elective(1)])]);
+    const issues = validatePlan({ catalog: cat, student: student({ programs: [set], history: [] }), plan: p });
+    expect(issues.filter((i) => i.code === "MAX_FROM_EXCEEDED")).toEqual([]);
+  });
+
   it("flags graduation past the target, total under 128, and requirements left unplanned", () => {
     const p = plan([term("2268", elective(4)), term("2288", elective(4), { kind: "extra" })], "2281");
     const c2 = codes(validatePlan({ catalog: cat, student: student(), plan: p }));

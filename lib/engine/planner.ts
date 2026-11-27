@@ -527,7 +527,8 @@ export function planDegree(input: PlannerInput): PlannerResult {
           for (const code of candidatesFor(slot, allOpen)) {
             if (needCourses <= 0 && needCredits <= 0) break;
             if (isTaken(code) || hasEquivalent(code)) continue;
-            const cap = slot.capFor(code);
+            // the cap ("one may be from outside the list") holds only courses the list leaves unnamed
+            const cap = slot.namedOptions.includes(code) ? null : slot.capFor(code);
             if (cap) {
               if ((capUsed.get(cap.id) ?? 0) >= cap.room) continue;
               capUsed.set(cap.id, (capUsed.get(cap.id) ?? 0) + 1);
