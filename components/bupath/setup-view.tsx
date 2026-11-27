@@ -49,7 +49,8 @@ function SetupSteps() {
 
   const setup: Setup = saved ?? blankSetup(now);
   const update = (patch: Partial<Setup>) => setSetup((cur) => ({ ...(cur ?? setup), ...patch }));
-  const go = (i: number) => { setStep(i); setFurthest((f) => Math.max(f, i)); window.scrollTo({ top: 0 }); };
+  const [openOptional, setOpenOptional] = useState(false);
+  const go = (i: number, optional = false) => { setOpenOptional(optional); setStep(i); setFurthest((f) => Math.max(f, i)); window.scrollTo({ top: 0 }); };
   const ready = setup.majors.length > 0;
   const canGo = (i: number) => i !== step && i <= furthest && (i < 2 || ready);
 
@@ -67,7 +68,7 @@ function SetupSteps() {
           ))}
         </ol>
         {step === 0 && <Transcript setup={setup} now={now} update={update} onBack={() => router.push(plan ? "/plan" : "/")} onNext={() => { update({ transcriptSeen: true }); go(1); }} />}
-        {step === 1 && <Programs setup={setup} update={update} now={now} onBack={() => go(0)} onNext={() => go(2)} />}
+        {step === 1 && <Programs setup={setup} update={update} now={now} openOptional={openOptional} onBack={() => go(0)} onNext={() => go(2)} />}
         {step === 2 && <Review setup={setup} hadPlan={hadPlan} onEdit={go} onBack={() => go(1)} onBuilt={() => router.push("/plan")} />}
       </main>
     </>
@@ -311,12 +312,14 @@ function Transcript({ setup, now, update, onBack, onNext }: { setup: Setup; now:
 const YEARS: Years[] = [4, 3.5, 3];
 const LOADS: { v: Setup["load"]; label: string }[] = [{ v: 3, label: "3 courses" }, { v: 4, label: "4 courses" }, { v: "overload", label: "5 courses" }];
 const MAJOR_KINDS = ["major", "specialization", "concentration"];
+/** Review rows whose setting sits in the Optional section, which Edit opens. */
+const OPTIONAL_ROWS = new Set(["Courses a semester", "Study abroad", "Gap semester", "Gap semesters", "Summer classes"]);
 
-function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update: (p: Partial<Setup>) => void; now: Date; onBack: () => void; onNext: () => void }) {
+function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup: Setup; update: (p: Partial<Setup>) => void; now: Date; openOptional: boolean; onBack: () => void; onNext: () => void }) {
   const progs = usePrograms();
   const abroad = useAsync(setup.abroad.on ? "abroad" : null, (signal) => api.abroad(signal));
   const [tried, setTried] = useState(false);
-  const [extra, setExtra] = useState(setup.abroad.on || !!setup.gap?.on || setup.summer || setup.special.length > 0 || !!setup.accelerated || setup.load !== 4 || !setup.useAP);
+  const [extra, setExtra] = useState(openOptional || setup.abroad.on || !!setup.gap?.on || setup.summer || setup.special.length > 0 || !!setup.accelerated || setup.load !== 4 || !setup.useAP);
   const list = progs.data?.programs ?? [];
   const byId = (id: string) => list.find((p) => p.id === id);
 
@@ -516,7 +519,7 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
 }
 
 /* ---------- 3. Review ---------- */
-function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; hadPlan: boolean; onEdit: (i: number) => void; onBack: () => void; onBuilt: () => void }) {
+function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; hadPlan: boolean; onEdit: (i: number, optional?: boolean) => void; onBack: () => void; onBuilt: () => void }) {
   const progs = usePrograms();
   const student = useMemo(() => toStudent(setup), [setup]);
   const key = JSON.stringify(student);
@@ -594,7 +597,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
       <p className="mu lede">BUPath lays out every semester through {finishLabel(finishStrm(setup))}. You can move anything afterward.</p>
       <dl className="rv">
         {rows.map(([k, v, s]) => (
-          <div className="rv-r" key={k}><dt className="mu">{k}</dt><dd>{v}</dd><button type="button" className="btn s q" onClick={() => onEdit(s)}>Edit</button></div>
+          <div className="rv-r" key={k}><dt className="mu">{k}</dt><dd>{v}</dd><button type="button" className="btn s q" onClick={() => onEdit(s, OPTIONAL_ROWS.has(k))}>Edit</button></div>
         ))}
       </dl>
 
