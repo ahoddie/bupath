@@ -17,7 +17,7 @@ BUPath needs no login. Everything a student enters stays in their own browser, u
 
 - **Home:** pick a college and programs or read in a transcript, and BUPath fills in every semester to graduation.
 - **Honors in the major:** once a major is chosen, its departmental honors program appears under Optional, with the thesis in the senior year and any honors seminar after its prerequisites.
-- **Plan:** one column per term. Drag a course to move it, or press and hold on a phone. A tap opens the course: what it counts toward, the Hub areas it fills and its chance of running each term. Picks for an elective, a choice list or a Hub area offer other courses that count the same way, each with a Swap button. The summary panel tracks every requirement, and each item under "Still to fit in" opens Courses with that requirement's filters.
+- **Plan:** one column per term. Drag a course to move it, or press and hold on a phone. A tap opens the course: what it counts toward, the Hub areas it fills and its chance of running each term. Picks for an elective, a choice list or a Hub area offer other courses that count the same way, each with a Swap button. A term abroad names its program and holds courses from the program's own list; each one offers the program's other courses, with what they count toward, to swap in. The summary panel tracks every requirement, and each item under "Still to fit in" opens Courses with that requirement's filters.
 - **Finishing sooner:** a plan past four years shows the ways to finish on time, such as summer terms, a fifth course or skipping a gap semester.
 - **Progress:** what's done, in progress and still to come, requirement by requirement.
 - **Courses:** search the whole catalog or your own courses, filtered by college, department, Hub area, level, usual term and prerequisites.
@@ -52,9 +52,10 @@ flowchart LR
 - **Audit:** matches courses to requirements so a course that can count twice is used well. Honors in the major shares courses with its major where the department allows it, and keeps its thesis as its own where the department asks for work beyond the major.
 - **Offering prediction:** each course's chance of running in a future term, from its schedule since Fall 2022.
 - **Planner:** fills every term in prerequisite order with about two major courses, one Hub or college course and one elective, keeping Bulletin timing and finishing on time where it fits. Each fall and spring before the last holds the 3, 4 or 5 courses the student picked, pulling a later course forward before adding an elective. CGS students get the two-year core first, and a junior transfer gets two years.
+- **Study abroad:** a fall, spring or summer on any of BU's 161 programs holds the program's credit load in courses from its list: required courses first, then ones that fill the student's major, minor and Hub requirements, then electives. Prerequisites come in earlier terms, and the audit counts the term like any other.
 - **Checks:** history that doesn't add up before planning, and schedule problems after.
 
-**API:** `POST /api/engine/<op>` for status, programs, transcript import, input checks, audit, credit check, plan, plan checks, offerings, `late-options`, `hub-alternatives` and `elective-alternatives`. The catalog loads once per server. An audit takes a few milliseconds and a full plan about a third of a second.
+**API:** `POST /api/engine/<op>` for status, programs, transcript import, input checks, audit, credit check, plan, plan checks, offerings, `late-options`, `hub-alternatives`, `elective-alternatives` and `abroad-alternatives`. The catalog loads once per server. An audit takes a few milliseconds and a full plan about a third of a second.
 
 ### Transcript reader (`lib/engine/transcript/`)
 

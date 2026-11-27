@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from "node:path";
 import {
   abroadProgramFromRow,
+  addAbroadCourses,
   courseFromRow,
   offeringHistoryFromSections,
   abroadOnlyCourses,
@@ -318,14 +319,16 @@ export async function loadEngineData(o: LoadOptions = {}): Promise<EngineData> {
   let catalogSource: EngineData["catalogSource"] = "bulletin";
   if (raw.courses.length) courses = raw.courses.map(courseFromRow);
   else ({ courses, from: catalogSource } = provisionalCourses(raw));
-  const catalog: Catalog = new Map(courses.map((c) => [c.code, c]));
+  const catalog = new Map(courses.map((c) => [c.code, c]));
   for (const code of abroadOnlyCourses(raw.sections)) {
     const c = catalog.get(code);
     if (c) c.abroadOnly = true;
   }
   fillCatalogGaps(catalog, raw.sections, raw.library.programs.map((p) => p.rule_tree));
-  catalogIndex(catalog);
   const abroadPrograms = new Map(raw.abroad.map((r) => [r.id, abroadProgramFromRow(r)]));
+  // courses only an abroad program lists join the catalog before it is indexed
+  addAbroadCourses(catalog, abroadPrograms.values());
+  catalogIndex(catalog);
   const years = [...new Set(raw.library.programs.map((p) => p.catalog_year).concat(raw.library.layers.map((l) => l.catalog_year)))].sort();
   const currentCatalogYear = years[years.length - 1] ?? academicYear(termAt(new Date()));
   lap("index", t0);

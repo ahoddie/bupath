@@ -19,6 +19,7 @@
  *    course that needed it.
  * 3. Fill. Free electives top terms up to full time and the degree up to 128.
  */
+import { abroadLists, abroadLoad, abroadPlaceholders, chooseAbroadCourses } from "./abroad";
 import { codesMatching } from "./catalog-index";
 import { LANGUAGE_DEPTS } from "./timing";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
@@ -117,7 +118,7 @@ interface TermSlot {
   kind: TermKind;
   maxCourses: number;
   maxCredits: number;
-  abroad?: AbroadProgram | { id: string; name: string; offeredCourses: string[]; creditsMax?: number };
+  abroad?: AbroadProgram;
   items: PlanItem[];
 }
 
@@ -135,8 +136,22 @@ function coursePath(node: RuleNode | null | undefined): RuleNode | null | undefi
   return { ...node, children: kids } as RuleNode;
 }
 
+/**
+ * Plans the degree. A course chosen for a term abroad whose prerequisites the plan around it could not
+ * place in time gives way to another from the program's list: the plan runs again without it.
+ */
 export function planDegree(input: PlannerInput): PlannerResult {
-  const { catalog, student, offering } = input;
+  const excluded = new Set<string>();
+  let r = planOnce(input, excluded);
+  for (let i = 0; i < 3 && r.brokenAbroad.length; i++) {
+    for (const c of r.brokenAbroad) excluded.add(c);
+    r = planOnce(input, excluded);
+  }
+  return { plan: r.plan, audit: r.audit };
+}
+
+function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): PlannerResult & { brokenAbroad: string[] } {
+  const { catalog, student } = input;
   const prefs = student.prefs;
   const threshold = input.options?.threshold ?? prefs.offeringThreshold ?? 0.5;
   // room past the target: three more years, so a heavy double degree still gets every course a term
@@ -163,24 +178,35 @@ export function planDegree(input: PlannerInput): PlannerResult {
       const n = core.filter((k) => k.strm === strm).length;
       return { strm, kind: "summer", maxCourses: n || BU_RULES.summerCoursesPerSession, maxCredits: cgsSummerCredits(core, strm), items: [] };
     }
-    if (isSummer(strm))
-      return { strm, kind: "summer", maxCourses: BU_RULES.summerCoursesPerSession, maxCredits: BU_RULES.summerCoursesPerSession * cpc, items: [] };
+    // a term abroad, fall, spring or summer, holds the program's credit load
     const ab = prefs.abroadTerms.find((a) => a.strm === strm);
     if (ab) {
       const p = input.abroadPrograms?.get(ab.programId);
-      const credits = p?.creditsMax ?? p?.creditsMin ?? 16;
+      const credits = abroadLoad(p);
       return {
         strm,
         kind: "abroad",
-        maxCourses: Math.max(1, Math.round(credits / cpc)),
+        // abroad courses often carry 3 units: the credits bound the term, not the count
+        maxCourses: Math.max(1, Math.ceil(credits / 3)),
         maxCredits: credits,
-        abroad: p ?? { id: ab.programId, name: ab.programId, offeredCourses: [] },
+        abroad: p ?? { id: ab.programId, name: ab.programId, terms: [], offeredCourses: [], hubOffered: [] },
         items: [],
       };
     }
+    if (isSummer(strm))
+      return { strm, kind: "summer", maxCourses: BU_RULES.summerCoursesPerSession, maxCredits: BU_RULES.summerCoursesPerSession * cpc, items: [] };
     return { strm, kind, maxCourses: regularCourses, maxCredits: regularCredits, items: [] };
   };
   const terms: TermSlot[] = degreeTerms(student, input.startStrm).map((s) => mkTerm(s, "regular"));
+  // a course an abroad program lists runs there in its term; everywhere else the offering model says
+  const abroadAt = new Map(terms.filter((t) => t.kind === "abroad").map((t) => [t.strm, t]));
+  const baseOffering = input.offering;
+  const offering: OfferingLookup = (code, strm) => {
+    const t = abroadAt.get(strm);
+    if (t && abroadLists(t.abroad, code))
+      return { course: code, strm, probability: 1, rawProbability: 1, confidence: "high", pattern: "irregular", reason: `${t.abroad!.name} offers it` };
+    return baseOffering(code, strm);
+  };
   const gradTerms: TermSlot[] = [];
   if (gradStart) {
     gradTerms.push(mkTerm(gradStart, "graduate"), mkTerm(nextTerm(gradStart, false), "graduate"));
@@ -281,7 +307,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
 
   const bestProb = (code: string) => {
     let best = 0;
-    for (const t of allTerms()) best = Math.max(best, offering(code, t.strm).probability);
+    for (const t of allTerms()) best = Math.max(best, baseOffering(code, t.strm).probability);
     return best;
   };
   // courses kept for students in a program: the Core Curriculum, Kilachand, CGS
@@ -460,6 +486,49 @@ export function planDegree(input: PlannerInput): PlannerResult {
     scored.sort((a, b) => b.s - a.s || a.code.localeCompare(b.code));
     return scored.map((x) => x.code);
   };
+
+  // ------------------------------------------------------------ terms abroad: the program's courses first
+  // (abroad.ts): they count toward the requirements like locked courses, so the rest of the plan works around them
+  const abroadFixed = new Map<string, Strm>();
+  {
+    const before = transferYears(student);
+    const yearAt = (strm: Strm) => yearOfStudy(student.entryStrm, strm, !!student.cgs, before);
+    const lastYr = finalYear(student);
+    const timedOk = (code: string, strm: Strm) =>
+      rulesFor(code, timing, catalog, home).every((r) => {
+        if (LEVEL_RULE_IDS.has(r.id)) return true;
+        const y = yearAt(strm);
+        if (r.kind === "year_window") {
+          const maxY = maxYearFor(r, code, !!student.cgs, before + 1);
+          if (maxY != null && yearAt(input.startStrm) > maxY) return true;
+          return !((r.minYear != null && y < r.minYear) || (maxY != null && y > maxY));
+        }
+        if (r.kind === "first_fall") return false;
+        if (r.kind === "final_year") return y >= lastYr;
+        return true;
+      });
+    for (const t of terms.filter((x) => x.kind === "abroad" && x.abroad).sort((a, b) => a.strm.localeCompare(b.strm))) {
+      const program = t.abroad!;
+      chooseAbroadCourses({
+        catalog,
+        program,
+        load: t.maxCredits,
+        open: () => runAudit().sets.flatMap((x) => x.open),
+        usable: (code) =>
+          !isTaken(code) && !hasEquivalent(code) && !excludedAbroad.has(code) && !programOnly(code) && (catalog.get(code)?.level ?? 0) < 600 &&
+          !(cgsCal && cgsTermFor(code, cgsCal) && !coreCodes.has(code)) && timedOk(code, t.strm),
+        gap: (code) => prereqGap(code),
+        interest: (code) => interestDepts.has(code.slice(0, 6)),
+        known: () => [...historyCodes, ...chosen.keys(), ...[...lockedCodes].filter((c) => abroadFixed.get(c) !== t.strm)],
+        add: (pick) => {
+          lockedCodes.add(pick.code);
+          abroadFixed.set(pick.code, t.strm);
+          placedAt.set(pick.code, t.strm);
+          t.items.push({ code: pick.code, credits: cr(pick.code), for: pick.slots.map((o) => ({ setId: o.setId, path: o.path })), probability: 1, reason: pick.reason });
+        },
+      });
+    }
+  }
 
   const placeholders: { label: string; credits: number; for: { setId: string; path: string }; graduate: boolean }[] = [];
   // slots with no course found, reported only if still open once choosing is done
@@ -1032,8 +1101,34 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const coreqOk = (code: string, t: TermSlot) =>
     coreqOf(code).every((x) => !placedAt.has(x) || placedAt.get(x)! <= t.strm) &&
     coreqHolders(code).every((x) => !placedAt.has(x) || placedAt.get(x)! >= t.strm);
+  // a course an abroad pick needs comes in a term before it (the last tier lets it go, and the plan runs again without the pick)
+  const abroadByMemo = new Map<string, Strm | null>();
+  const abroadBy = (code: string): Strm | null => {
+    let by = abroadByMemo.get(code);
+    if (by !== undefined) return by;
+    by = null;
+    for (const [a, s] of abroadFixed) {
+      const named = new Set([...coursesNamed(coursePath(catalog.get(a)?.prerequisites)), ...coursesNamed(catalog.get(a)?.corequisites ?? null)]);
+      if ((named.has(code) || [...named].some((n) => sameAs(n, code))) && (!by || s < by)) by = s;
+    }
+    abroadByMemo.set(code, by);
+    return by;
+  };
+  // and a course that takes an abroad pick as its corequisite comes in that term or after it
+  const abroadAfterMemo = new Map<string, Strm | null>();
+  const abroadAfter = (code: string): Strm | null => {
+    let after = abroadAfterMemo.get(code);
+    if (after !== undefined) return after;
+    after = null;
+    const named = coursesNamed(catalog.get(code)?.corequisites ?? null);
+    for (const [a, s] of abroadFixed) if ((named.has(a) || [...named].some((n) => sameAs(n, a))) && (!after || s > after)) after = s;
+    abroadAfterMemo.set(code, after);
+    return after;
+  };
+  const LAST_TIER = TIERS[TIERS.length - 1];
   const fits = (code: string, t: TermSlot, tier: Tier, group: string[], needRoom = true) =>
     termAllows(t, code) &&
+    (tier === LAST_TIER || [code, ...group].every((g) => { const by = abroadBy(g), after = abroadAfter(g); return (!by || t.strm < by) && (!after || t.strm >= after); })) &&
     // summer holds courses that actually run in summer
     (t.kind !== "summer" || [code, ...group].every((g) => offering(g, t.strm).probability >= 0.2)) &&
     // a corequisite placed alongside needs its own prerequisites met too (ME 358 with ME 360)
@@ -1539,10 +1634,20 @@ export function planDegree(input: PlannerInput): PlannerResult {
     flags.push({ code: "UNRESOLVED_REQUIREMENT", courses: [], strm: t.strm, reason: ph.label });
   }
 
+  // credits an abroad term still has: a program with a course list holds coursework slots, one with none
+  // holds a course for each of its areas of study
+  const programNames = student.programs.filter((p) => p.layer !== "hub" && p.layer !== "university").map((p) => p.name);
   for (const t of ugTerms()) {
     if (t.kind !== "abroad") continue;
     const left = t.maxCredits - creditsIn(t);
-    if (left > 0) addPlaceholder(t, `Study abroad coursework: ${t.abroad?.name ?? ""}`.trim(), left, `Chosen with the ${t.abroad?.name ?? "abroad"} program.`);
+    if (left <= 0) continue;
+    const p = t.abroad;
+    if (p && !p.offeredCourses.length) {
+      for (const ph of abroadPlaceholders(p, left, programNames)) addPlaceholder(t, ph.label, ph.credits, `One of your ${p.name} courses.`);
+      continue;
+    }
+    for (let n = left; n > 0; n -= Math.min(cpc, n))
+      addPlaceholder(t, `Study abroad coursework: ${p?.name ?? ""}`.trim(), Math.min(cpc, n), `Chosen with the ${p?.name ?? "abroad"} program.`);
   }
 
   // free electives toward 128, spread across terms: each goes to the regular term
@@ -1692,6 +1797,7 @@ export function planDegree(input: PlannerInput): PlannerResult {
       label: parseStrm(t.strm).label,
       kind: t.kind,
       abroadProgramId: t.abroad?.id,
+      ...(t.abroad ? { abroadProgramName: t.abroad.name } : {}),
       items: t.items.slice().sort((a, b) => Number(!!b.locked) - Number(!!a.locked) || (a.code ?? "~").localeCompare(b.code ?? "~")),
     }));
 
@@ -1709,7 +1815,19 @@ export function planDegree(input: PlannerInput): PlannerResult {
   const byCode = new Map<string, { setId: string; path: string }[]>();
   for (const x of finalAudit.assignments) if (x.key === x.code) byCode.set(x.code, [...(byCode.get(x.code) ?? []), { setId: x.setId, path: x.path }]);
   for (const t of plan.terms) for (const it of t.items) if (it.code && !it.for.length && byCode.has(it.code)) it.for = byCode.get(it.code)!;
-  return { plan, audit: finalAudit };
+  // an abroad pick whose prerequisites the plan could not place before it
+  const coreqMet = (c: string, strm: Strm) => {
+    const tree = catalog.get(c)?.corequisites;
+    if (!tree) return true;
+    const { done, credits } = doneBefore(strm);
+    for (const i of termOf(strm)?.items ?? []) if (i.code) done.add(i.code);
+    return evalPrereq(tree, { catalog, done, creditsEarned: credits }).met;
+  };
+  // and one whose corequisite, or a course that takes it as one, the plan could not line up
+  const coreqBroken = (c: string, strm: Strm) =>
+    !coreqMet(c, strm) || [...placedAt].some(([x, xs]) => xs < strm && coursesNamed(catalog.get(x)?.corequisites ?? null).has(c));
+  const brokenAbroad = [...abroadFixed].filter(([c, strm]) => !prereqOk(c, strm) || coreqBroken(c, strm)).map(([c]) => c);
+  return { plan, audit: finalAudit, brokenAbroad };
 }
 
 function dedupeFlags(flags: PlanFlag[]): PlanFlag[] {

@@ -7,6 +7,7 @@ import { parseCode, renamedCode } from "./rules";
 import { parseStrm } from "./terms";
 import { LANGUAGE_DEPTS } from "./timing";
 import type {
+  AbroadCourse,
   AbroadProgram,
   Course,
   LayerKind,
@@ -206,23 +207,105 @@ export function requirementSetFromRow(r: RequirementSetRow): RequirementSet {
 export interface AbroadRow {
   id: string;
   name: string;
+  city?: string | null;
+  country?: string | null;
   terms?: string[];
   credits_min?: number | null;
   credits_max?: number | null;
+  term_credits?: number | null;
   bu_courses_listed?: string[];
   hub_offered_raw?: string[];
+  areas_of_study?: string[];
+  /** The course blocks on the program's pages (`scripts/parse_abroad_courses.py`). */
+  courses?: {
+    code: string;
+    codes?: string[];
+    title?: string | null;
+    credits?: number | null;
+    hub?: string[];
+    prerequisites?: RuleNode | null;
+    prerequisites_raw?: string | null;
+    required?: boolean;
+    group?: string | null;
+  }[];
 }
 
 export function abroadProgramFromRow(r: AbroadRow): AbroadProgram {
+  const courses: AbroadCourse[] = (r.courses ?? [])
+    .filter((c) => parseCode(c.code))
+    .map((c) => ({
+      code: c.code,
+      codes: c.codes?.length ? c.codes.filter((x) => parseCode(x)) : [c.code],
+      title: c.title ?? null,
+      credits: c.credits ?? null,
+      hub: c.hub ?? [],
+      prerequisites: c.prerequisites ?? null,
+      prerequisitesRaw: c.prerequisites_raw ?? null,
+      required: !!c.required,
+      group: c.group ?? null,
+    }));
+  const listed = courses.length ? courses.flatMap((c) => c.codes) : (r.bu_courses_listed ?? []);
   return {
     id: r.id,
     name: r.name,
     terms: (r.terms ?? []).map((t) => t.toLowerCase()),
     creditsMin: r.credits_min ?? null,
     creditsMax: r.credits_max ?? null,
-    offeredCourses: r.bu_courses_listed ?? [],
+    termCredits: r.term_credits ?? null,
+    offeredCourses: [...new Set(listed)],
     hubOffered: r.hub_offered_raw ?? [],
+    courses,
+    areas: r.areas_of_study ?? [],
+    city: r.city ?? null,
+    country: r.country ?? null,
   };
+}
+
+/**
+ * Courses an abroad program lists that the Bulletin does not (CAS IT 113, Beginning Italian in Arezzo) join the
+ * catalog as abroad-only courses, with the title, units, Hub units and prerequisites the program page gives, so
+ * the audit can count them toward Hub units and department patterns. The codes listed together for one course
+ * are cross-listings of each other.
+ */
+export function addAbroadCourses(catalog: Map<string, Course>, programs: Iterable<AbroadProgram>): number {
+  let added = 0;
+  for (const p of [...programs].sort((a, b) => a.id.localeCompare(b.id)))
+    for (const e of p.courses ?? [])
+      for (const code of e.codes) {
+        const have = catalog.get(code);
+        if (have) {
+          // a course first added from another program picks up the Hub units this one lists
+          if (have.attributes.some((a) => a.type === "abroad_listing")) for (const u of e.hub) if (!have.hubUnits.includes(u)) have.hubUnits.push(u);
+          continue;
+        }
+        const pc = parseCode(code)!;
+        const credits = e.credits != null && e.credits >= 0 ? e.credits : BU_RULES.creditsPerCourse;
+        catalog.set(code, {
+          code,
+          schoolPrefix: pc.school,
+          dept: pc.dept,
+          number: pc.number,
+          level: Math.floor(pc.numeric / 100) * 100,
+          title: e.title ?? code,
+          description: null,
+          credits,
+          creditsMin: credits,
+          creditsMax: credits,
+          prerequisites: withoutSelf(e.prerequisites, code),
+          prerequisitesParse: e.prerequisites ? "parsed" : e.prerequisitesRaw ? "unparsed" : "none",
+          prerequisitesRaw: e.prerequisitesRaw ?? null,
+          corequisites: null,
+          crossListings: e.codes.filter((x) => x !== code),
+          hubUnits: [...e.hub],
+          attributes: [{ type: "abroad_listing", value: p.id }],
+          catalogYears: [],
+          repeatable: false,
+          abroadOnly: true,
+          bulletinUrl: null,
+        });
+        added += 1;
+      }
+  return added;
 }
 
 /** A course listed as its own prerequisite is a parse of a note ("ED 410 section C1 open to…"), not a rule. */

@@ -73,7 +73,10 @@ export function degreeTerms(student: Pick<Student, "entryStrm" | "prefs" | "cgs"
   // nothing is planned before the first semester at BU, or in a term away
   if (student.entryStrm > from) from = student.entryStrm;
   const away = new Set(student.leaves ?? []);
-  const out = termRange(from, degreeTarget(student, prefs), prefs.summer).filter((s) => !away.has(s));
+  const target = degreeTarget(student, prefs);
+  const out = termRange(from, target, prefs.summer).filter((s) => !away.has(s));
+  // a summer abroad is part of the plan whether or not the student takes summer classes at BU
+  for (const a of prefs.abroadTerms ?? []) if (a.strm >= from && a.strm <= target && !out.includes(a.strm) && !away.has(a.strm)) out.push(a.strm);
   if (student.cgs) {
     const summer = cgsCalendar(student.entryStrm).summer;
     if (summer >= from && !out.includes(summer)) out.push(summer);

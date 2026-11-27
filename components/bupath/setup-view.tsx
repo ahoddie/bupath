@@ -30,6 +30,9 @@ export function SetupView() {
   return <SetupSteps />;
 }
 
+/** A term abroad as the chooser names it: "Fall 2028", or "Summer 2029" for a summer program. */
+const abroadTermLabel = (t: Strm) => (t.endsWith("5") ? `Summer ${parseStrm(t).year}` : termLabel(t));
+
 /** Programs for the chooser, loaded once per visit. */
 function usePrograms() {
   return useAsync("programs", (signal) => api.programs(signal));
@@ -363,7 +366,8 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   const abroadTerms = useMemo(() => {
     const out: Strm[] = [];
     const cur = termAt(now), last = finishStrm(setup);
-    for (let s = entry; s <= last; s = nextTerm(s, false)) if (s > cur && yearOfStudy(entry, s, yearsBefore(setup)) >= 2) out.push(s);
+    // fall and spring semesters from year 2, and the first summer session of each year between them
+    for (let s = entry; s <= last; s = nextTerm(s, true)) if (s > cur && yearOfStudy(entry, s, yearsBefore(setup)) >= 2 && !s.endsWith("6")) out.push(s);
     return out;
   }, [entry, now, setup]);
   const gap = setup.gap ?? { on: false, terms: [] };
@@ -375,7 +379,8 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
   }, [now, setup]);
   const toggleGap = (t: Strm) => update({ gap: { ...gap, terms: gap.terms.includes(t) ? gap.terms.filter((x) => x !== t) : [...gap.terms, t] } });
   const season = setup.abroad.strm ? parseStrm(setup.abroad.strm).season : null;
-  const abroadOptions = (abroad.data?.programs ?? []).filter((p) => !season || p.terms.includes(season)).map((p) => ({ id: p.id, label: p.name, note: p.creditsMax ? `${p.creditsMax} credits` : undefined }));
+  const abroadOptions = (abroad.data?.programs ?? []).filter((p) => !season || p.terms.includes(season.startsWith("summer") ? "summer" : season))
+    .map((p) => ({ id: p.id, label: p.name, note: [p.place, `${p.credits} credits`, p.courses ? `${p.courses} courses` : null].filter(Boolean).join(" · ") }));
 
   if (progs.loading && !progs.data) return <section className="setup-s"><h1 className="h1">What are you studying?</h1><Loading>Loading BU programs</Loading></section>;
   if (progs.error && !progs.data) return <section className="setup-s"><h1 className="h1">What are you studying?</h1><ErrorNote onRetry={progs.retry}>{progs.error}</ErrorNote><Footer onBack={onBack} next={null} /></section>;
@@ -468,13 +473,13 @@ function Programs({ setup, update, now, onBack, onNext }: { setup: Setup; update
                 <Checkbox checked={setup.useAP} onChange={(v) => update({ useAP: v })}>Include my AP and IB credit</Checkbox>
               </div>
               <div className="xtra">
-                <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>Include a semester abroad</Checkbox>
+                <Checkbox checked={setup.abroad.on} onChange={(v) => update({ abroad: { ...setup.abroad, on: v } })}>Include a term abroad</Checkbox>
                 <div className={`exp${setup.abroad.on ? " open" : ""}`} inert={!setup.abroad.on}>
                   <div>
                     <div className="xtra-b">
-                      <div className="field"><span className="fl" id="ab-t">Which semester?</span>
+                      <div className="field"><span className="fl" id="ab-t">Which term?</span>
                         <div className="seg wrap" role="group" aria-labelledby="ab-t">
-                          {abroadTerms.map((t) => <button type="button" key={t} aria-pressed={setup.abroad.strm === t} onClick={() => update({ abroad: { ...setup.abroad, strm: t, programId: "" } })}>{termLabel(t)}</button>)}
+                          {abroadTerms.map((t) => <button type="button" key={t} aria-pressed={setup.abroad.strm === t} onClick={() => update({ abroad: { ...setup.abroad, strm: t, programId: "" } })}>{abroadTermLabel(t)}</button>)}
                         </div>
                       </div>
                       {abroad.loading && <Loading inline>Loading BU Study Abroad programs</Loading>}
@@ -576,7 +581,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
     ["School or college", [setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college),
       ...[...new Set((setup.dualDegree ?? []).map((id) => name(id)?.school).filter((x): x is string => !!x))].map((sc) => `dual degree in ${schoolName(sc)}`)].join(", plus a "), 1],
     ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
-    ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{termLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
+    ...(setup.abroad.on && setup.abroad.strm ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{abroadTermLabel(setup.abroad.strm)}</span>, 1] as [string, React.ReactNode, number]] : []),
     ...(setup.gap?.on && setup.gap.terms.length ? [[setup.gap.terms.length === 1 ? "Gap semester" : "Gap semesters", [...setup.gap.terms].sort().map(termLabel).join(", "), 1] as [string, React.ReactNode, number]] : []),
     ...(setup.summer ? [["Summer classes", "Summers open for courses", 1] as [string, React.ReactNode, number]] : []),
     ["Courses so far", setup.history.length ? `${counted.length} courses · ${credits} credits` : "None", 0],

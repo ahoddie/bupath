@@ -360,10 +360,37 @@ export interface AbroadProgram {
   terms: string[];
   creditsMin?: number | null;
   creditsMax?: number | null;
+  /** Credits a term on the program holds (the load its pages state, else 16 for a semester and 8 for a summer). */
+  termCredits?: number | null;
   /** BU course codes the program offers. Empty means unknown, and every course placed there is flagged. */
   offeredCourses: string[];
   /** HUB areas its courses can carry, when known. */
   hubOffered: string[];
+  /** The program's course list, read from its BU Study Abroad pages. Empty when the pages list no BU courses. */
+  courses?: AbroadCourse[];
+  /** Areas of study the program lists ("Economics", "International Relations"). */
+  areas?: string[];
+  city?: string | null;
+  country?: string | null;
+}
+
+/** One course on an abroad program's list. */
+export interface AbroadCourse {
+  /** The code the planner uses: the first one listed. */
+  code: string;
+  /** Every code listed for it: cross-listings ("CAS HI 254/IR 306") and paired levels ("CAS IT 113/114"). */
+  codes: string[];
+  title: string | null;
+  /** Units the program page gives, when it gives them. */
+  credits: number | null;
+  /** BU Hub unit codes the program page lists for it. */
+  hub: string[];
+  prerequisites: RuleNode | null;
+  prerequisitesRaw?: string | null;
+  /** Listed under a "Required" heading. */
+  required: boolean;
+  /** The heading it sits under ("Required Language Course", "Economics"). */
+  group: string | null;
 }
 
 export interface Student {
@@ -412,6 +439,8 @@ export interface PlanTerm {
   label: string;
   kind: TermKind;
   abroadProgramId?: string;
+  /** The abroad program's name, for showing the term. */
+  abroadProgramName?: string;
   items: PlanItem[];
 }
 
