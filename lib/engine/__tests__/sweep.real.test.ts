@@ -56,6 +56,14 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("plans from the 
 
   const fresh = (college: string, majors: string[], minors: string[] = []): StudentRequest => ({ ...request(college, majors, minors, false, []) });
 
+  it("fills every fall and spring before graduation to a full course load for Economics with a Chinese minor, AP and summers", () => {
+    const ap: CourseRecord[] = ["CAS MA 123", "CAS EC 101", "CAS PS 101"].map((code) => ({ code, source: "AP", status: "completed", credits: 4 }));
+    const r = runPlan(data, { ...request("cas", ["cas-ba-economics"], ["cas-minor-chinese"], true, ap) });
+    const regular = r.plan.terms.filter((t) => t.kind === "regular");
+    const credits = (t: (typeof regular)[number]) => t.items.reduce((s, i) => s + i.credits, 0);
+    for (const t of regular.slice(0, -1)) expect(credits(t), t.label).toBeGreaterThanOrEqual(16);
+  });
+
   it("fills the Religion in Science & Medicine minor with five courses beside a History major", () => {
     const r = runPlan(data, fresh("cas", ["cas-ba-history"], ["cas-minor-religion-in-science-and-medicine"]));
     expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);

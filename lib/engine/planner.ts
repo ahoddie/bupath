@@ -1641,8 +1641,42 @@ export function planDegree(input: PlannerInput): PlannerResult {
   }
 
   // graduation term: last bachelor's term with anything in it
-  const used = ugTerms().filter((t) => t.items.length > 0);
-  const gradStrm = used.length ? used[used.length - 1].strm : null;
+  const lastUsed = () => {
+    const used = ugTerms().filter((t) => t.items.length > 0);
+    return used.length ? used[used.length - 1].strm : null;
+  };
+  // fall and spring terms before graduation carry the full course load (16 credits at four courses):
+  // a light term first pulls a course forward from the latest term it fits from, then takes an elective
+  {
+    const full = (t: TermSlot) => Math.min(stdCredits(t), stdCourses(t) * cpc);
+    const movable = (c: string, from: TermSlot, t: TermSlot) => {
+      const w = chosen.get(c);
+      return !!w && !w.graduate && !lockedCodes.has(c) && !coreCodes.has(c) && from.kind !== "graduate" &&
+        !coreqOf(c).length && !coreqHolders(c).length &&
+        fits(c, t, { timing: true, cap: false, slack: false, threshold: true, fair: true }, [c]) && earlyEnough(c, t) && orderOk(c, t.strm);
+    };
+    for (const t of ugTerms()) {
+      const grad = lastUsed();
+      if (!grad || t.strm >= grad || t.strm > target || !stretchable(t)) continue;
+      while (creditsIn(t) + cpc <= full(t) && countIn(t) < stdCourses(t)) {
+        let moved = false;
+        for (const from of ugTerms().filter((u) => u.strm > t.strm).reverse()) {
+          const it = from.items.find((i) => i.code && i.credits >= FULL_SIZE && creditsIn(t) + i.credits <= full(t) && movable(i.code, from, t));
+          if (!it) continue;
+          const c = it.code!;
+          removeFrom(c);
+          putIn(t, c, "", offering(c, t.strm).probability);
+          const now = t.items[t.items.length - 1];
+          now.for = it.for;
+          now.reason = describe(c, t, offering(c, t.strm));
+          moved = true;
+          break;
+        }
+        if (!moved) addPlaceholder(t, "Free elective", cpc, `Keeps ${termLabel(t.strm)} at a full course load.`);
+      }
+    }
+  }
+  const gradStrm = lastUsed();
   // keep fall/spring terms before graduation full-time
   for (const t of ugTerms()) {
     if (!gradStrm || t.strm > gradStrm || t.strm > target || t.kind === "summer" || t.kind === "abroad") continue;
