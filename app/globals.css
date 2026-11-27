@@ -412,7 +412,8 @@ table.ss { border-collapse: separate; border-spacing: 0; table-layout: fixed; fo
 .chk input:checked + .bx svg { opacity: 1; transform: none; }
 .chk input:focus-visible + .bx { outline: 2px solid var(--ink); outline-offset: 2px; }
 .chk:hover .bx { background-image: linear-gradient(var(--wash), var(--wash)); }
-.seg.wrap { flex-wrap: wrap; }
+.seg.wrap { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.seg.wrap button, .seg.wrap button:first-child { border: 0; box-shadow: 1px 1px 0 var(--ink); height: 40px; justify-content: center; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .form-more { margin-top: 20px; gap: 20px; }
 .form { gap: 20px; }
