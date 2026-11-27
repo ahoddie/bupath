@@ -48,7 +48,11 @@ file's `rule_tree` or a course's `prerequisites` loads unchanged. Node types:
 `adapters.ts` maps the scrape's snake_case rows to engine types:
 `courseFromRow` (courses), `offeringHistoryFromSections` (sections + terms),
 `requirementSetFromProgram` / `requirementSetFromRow` (programs and
-requirement sets, with their policies), `abroadProgramFromRow`. `fillCatalogGaps` marks a course repeatable when a program lists it for
+requirement sets, with their policies), `abroadProgramFromRow` (a program's
+course list, credit load, areas of study and place). `addAbroadCourses` adds to
+the catalog each course only a program lists, with the page's title, credits,
+Hub units and prerequisites (`abroadOnly`), cross-listed with the codes listed
+beside it ("CAS HI 254/IR 306"). `fillCatalogGaps` marks a course repeatable when a program lists it for
 several terms or for more credits than one term carries, and reads a class
 standing ("Restricted to Juniors and Seniors") from a prerequisite that did not
 parse. A schedule variant such as CAS BI 315S stands in for its home course
@@ -111,7 +115,8 @@ How courses are assigned:
    B only 111, it puts 112 in A. Completed courses are preferred over
    in-progress over planned. On a tie, a slot that names fewer courses takes
    the course first, so a required course goes to its own line before a list
-   that also names it.
+   that also names it. A course planned in an abroad term fills a slot ahead
+   of one planned at BU, so the term's courses count where they can.
 3. Choices between structured branches (one of several sequences) are
    enumerated, and the alternative with the fewest unmet credits wins (ties:
    fewer unreadable credits, fewer missing courses, more completed courses).
@@ -306,8 +311,9 @@ returns `{ plan, audit }`.
      chain.
    - **Unused picks.** A pick the audit of the placed plan counts nowhere,
      that no placed course needs, is dropped before fill.
-3. **Fill.** Abroad terms get a coursework placeholder for the program's
-   credits; free electives fill terms toward 128, each in the term with the
+3. **Fill.** An abroad term left short of its load takes "Study abroad
+   coursework" for the rest, and a program that lists no BU courses holds
+   placeholders named for its areas of study; free electives fill terms toward 128, each in the term with the
    fewest elective-or-minor courses (then the fewest courses, then the
    earliest), so they spread out instead of piling up at the end; every fall
    and spring term before the last one then holds the load the student picked
@@ -329,6 +335,33 @@ Courses picked to fill a requirement must run at least half the time
 (`AUTO_PICK_MIN`, 0.5); a slot with too few such courses keeps the rest as
 candidates. A course is planned once: a cross-listing or a lettered variant
 with the same title (CS 411 and CS 411E) counts as the same course.
+
+## abroad.ts — study abroad terms
+
+An abroad term (fall, spring or summer) holds the program's credit load
+(`abroadLoad`: the program's `term_credits`, else 16) in courses from its list,
+which `scripts/parse_abroad_courses.py` in bupath-data reads from the program
+pages. `chooseAbroadCourses` runs before the planner chooses courses at BU, so
+the rest of the plan works around the term:
+
+1. **Required courses.** A required list that says "one", or a language list,
+   takes one course: the one that fills a requirement, else the next in a
+   sequence the student started, else the first level. Any other required
+   list is taken whole.
+2. **Open requirements.** One course at a time, scored by the requirements it
+   fills (major 10, college 9, minor 8, special 7, Hub 4) less 6 for each
+   prerequisite it still needs (at most 2); the audit runs again after each pick.
+3. **Electives** with nothing left to take first, in the student's own
+   departments, then with more Hub units, then lower numbers.
+
+A language course goes one level past the student's level in that language
+(the first level when it is new), one per language; a list "taught in Spanish"
+asks for second-year Spanish first. The picks are placed like locked courses.
+Their prerequisites and corequisites go in earlier terms; when the plan cannot
+place one in time, the planner plans again without that pick (up to 3 times).
+The credit load comes from the pages: a stated load that fits the season
+(12–20 for a semester, 4–12 for a summer), else a course count the pages give
+times the usual units, else 16 or 8.
 
 ## timing.ts — pacing and term mix
 
@@ -593,6 +626,7 @@ student as the app stores it:
 | `late-options` | student | ways to finish sooner when the plan runs late: summer, a fifth course, no gap semester, or summer and a fifth course together when neither alone is on time, each with its graduation term |
 | `hub-alternatives` | student + `plan`, `code`, `strm` | for a course that counts only toward the HUB: courses with the same units, at least 50% likely that term, prerequisites met |
 | `elective-alternatives` | student + `plan`, `code`, `strm` | for a course chosen for an elective or a choice list: other courses the same requirement accepts, at least 50% likely that term, prerequisites met, each checked by auditing the swapped plan; `keepsHub` says whether its HUB units stay covered |
+| `abroad-alternatives` | student + `plan`, `strm`, `code?` | for a course in an abroad term: the program's other courses with prerequisites met, each audited with the swap made: `counts` (the requirements it fills) and `keeps` (whether the plan's requirements stay covered) |
 
 Errors in the request come back as `400 { error }`; an unknown `op` is a 404.
 
