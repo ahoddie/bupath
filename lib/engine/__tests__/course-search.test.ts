@@ -106,3 +106,36 @@ describe("course search", () => {
     expect(typo.titleMatches.map(([a, b]) => cat.get(typo.code)!.title.slice(a, b))).toEqual(["Computer"]);
   });
 });
+
+describe("lettered schedule codes", () => {
+  const vcat = catalogOf([
+    course("CAS CH 101", { title: "General Chemistry 1" }),
+    course("CAS CH 101S", { title: "GEN CHEM 1", variantOf: "CAS CH 101" }),
+    course("CAS CH 102", { title: "General Chemistry 2" }),
+  ]);
+  const vhist: OfferingHistory = {
+    terms: [{ strm: "2268", complete: true }, { strm: "2275", complete: true }] as OfferingHistory["terms"],
+    byCourse: new Map([
+      ["CAS CH 101", [{ course: "CAS CH 101", strm: "2268", sectionCount: 4 }]],
+      ["CAS CH 101S", [{ course: "CAS CH 101S", strm: "2275", sectionCount: 2 }]],
+    ]),
+    currentCatalogYear: "2026-2027",
+  };
+  const vidx = courseSearchIndex(vcat, { history: vhist });
+  const codes = (q: string, o = {}) => searchCourses(vidx, q, { limit: 10, ...o }).hits.map((h) => h.code);
+
+  it("lists a summer code under its home course", () => {
+    expect(codes("general chemistry")).toEqual(["CAS CH 101", "CAS CH 102"]);
+    expect(codes("ch 101")[0]).toBe("CAS CH 101");
+    expect(codes("ch 101")).not.toContain("CAS CH 101S");
+    expect(codes("", { dept: "CAS CH" })).toEqual(["CAS CH 101", "CAS CH 102"]);
+  });
+  it("gives the home course the summers its lettered code ran", () => {
+    expect(codes("", { season: "summer" })).toEqual(["CAS CH 101"]);
+  });
+  it("finds the lettered code by its exact code or where a list names it", () => {
+    expect(codes("ch 101s")[0]).toBe("CAS CH 101S");
+    expect(codes("CAS CH 101S")[0]).toBe("CAS CH 101S");
+    expect(codes("", { only: ["CAS CH 101S"] })).toEqual(["CAS CH 101S"]);
+  });
+});

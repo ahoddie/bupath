@@ -178,7 +178,18 @@ export interface Course {
   repeatable?: boolean;
   /** True when BU runs it only at a study-abroad site (from schedule campuses). */
   abroadOnly?: boolean;
+  /** A lettered schedule code (CAS CH 101S, CAS EC 322E) names this home course. */
+  variantOf?: string;
+  /** The lettered schedule codes that stand in for this course, with the seasons each ran. */
+  variants?: CourseVariant[];
   bulletinUrl?: string | null;
+}
+
+export interface CourseVariant {
+  code: string;
+  /** "fall", "spring", "summer" */
+  seasons: string[];
+  abroad: boolean;
 }
 
 export type Catalog = ReadonlyMap<string, Course>;

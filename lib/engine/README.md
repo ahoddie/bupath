@@ -52,7 +52,12 @@ requirement sets, with their policies), `abroadProgramFromRow`. `fillCatalogGaps
 several terms or for more credits than one term carries, and reads a class
 standing ("Restricted to Juniors and Seniors") from a prerequisite that did not
 parse. A schedule variant such as CAS BI 315S stands in for its home course
-only where a requirement names it.
+only where a requirement names it. `fillCatalogGaps` also links each lettered
+code (S for a summer section, E for an abroad one) to its home course when the
+catalog has one: the variant gets `variantOf` and the home course gets
+`variants`, each with the seasons it ran and whether it runs abroad. Search
+lists a variant under its home course and adds its seasons to the home
+course's season filter.
 
 ## types.ts
 

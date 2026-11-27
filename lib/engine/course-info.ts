@@ -1,5 +1,5 @@
 /** Catalog details the pages show for a course: title, credits, BU Hub units and Bulletin text. */
-import type { Catalog, Course } from "./types";
+import type { Catalog, Course, CourseVariant } from "./types";
 
 export interface CourseInfo {
   code: string;
@@ -12,6 +12,10 @@ export interface CourseInfo {
   prerequisitesRaw?: string | null;
   catalogYears: string[];
   bulletinUrl?: string | null;
+  /** The home course this lettered schedule code stands in for. */
+  variantOf?: string | null;
+  /** Lettered schedule codes that run this course, such as a summer section. */
+  variants?: CourseVariant[];
   /** Search only: [start, end) ranges of the title the query matched. */
   titleMatches?: [number, number][];
   /** Search only: the code itself matched. */
@@ -29,6 +33,8 @@ export const courseInfo = (c: Course): CourseInfo => ({
   prerequisitesRaw: c.prerequisitesRaw ?? null,
   catalogYears: c.catalogYears,
   bulletinUrl: c.bulletinUrl ?? null,
+  variantOf: c.variantOf ?? null,
+  ...(c.variants?.length ? { variants: c.variants } : {}),
 });
 
 /** Details for each code the catalog knows, in order, without repeats. */

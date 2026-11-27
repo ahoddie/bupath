@@ -66,6 +66,7 @@ Finds a course from a code, title, nickname or a few words, typos included: "int
 - **Index:** built once per server, mapping title and description words to courses, with prefixes and three-letter pieces for typos. Accents, plurals and roman numerals are evened out, so calc 2 matches Calculus II.
 - **Matching:** each query word matches a title word exactly, as a prefix, through a short list of abbreviations like "orgo" and "diffeq", or within a few typing errors. Description words count for less.
 - **Codes and the Hub:** "ec101", "econ 101" and "comp sci 111" read as codes, and Hub names like "qr2" or "social inquiry" pick courses that carry the unit.
+- **Summer and abroad codes:** BU lists a summer section as its own code, such as CAS CH 101S, and many abroad sections with an E. Search shows these under the home course, which picks up the summers they ran, so the summer filter finds CAS CH 101. The course page reads "Runs in summer as CAS CH 101S". Typing the full code, or a requirement that names it, still brings up the lettered code.
 - **Ranking:** exact code, then whole title, then phrase, then every word in the title, then description matches. Ties go to current Bulletin courses that ran lately with many sections.
 - **Filters:** `POST /api/courses` takes `school`, `dept`, `hub`, `level`, `season`, `open`, `only` and `need`, the last one a requirement's own courses and patterns. Filters work with or without a query.
 - **Speed:** a few milliseconds a query across about 16,500 courses.

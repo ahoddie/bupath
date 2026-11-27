@@ -119,6 +119,11 @@ function trigrams(w: string): string[] {
 
 // ---------------------------------------------------------------- index
 
+/** An abroad copy stays out of lists; a lettered schedule code shows only where its home course is filtered out. */
+const shown = (doc: Doc, allowed: Uint8Array | null) =>
+  !doc.hidden && (doc.home === undefined || (!!allowed && !allowed[doc.home]));
+
+
 interface Doc {
   course: Course;
   /** "CAS EC" */
@@ -133,6 +138,8 @@ interface Doc {
   boost: number;
   /** Abroad-only copy of a course that also runs at home */
   hidden: boolean;
+  /** A lettered schedule code's home course (CAS CH 101S -> CAS CH 101) */
+  home?: number;
 }
 
 interface Alias { toks: string[]; docs: Int32Array; weight: number; code?: boolean }
@@ -279,6 +286,17 @@ export function courseSearchIndex(catalog: Catalog, signals: SearchSignals = {})
     if (!d.course.abroadOnly) continue;
     const same = titleCount.get(d.seq.join(" ")) ?? 0;
     if (home.has(base(d)) || home.has(named(d)) || (same > 0 && same <= 3 && d.seq.length >= 2)) d.hidden = true;
+  }
+
+  // a lettered schedule code (CAS CH 101S) lists under its home course, which picks up the seasons it ran
+  for (let d = 0; d < docs.length; d++) {
+    const v = docs[d].course.variantOf;
+    const h = v === undefined ? undefined : byCode.get(v);
+    if (h === undefined) continue;
+    docs[d].home = h;
+    const own = ranIn.get(v!) ?? new Set<string>();
+    ranIn.set(v!, own);
+    for (const s of ranIn.get(docs[d].course.code) ?? []) if (!own.has(s)) { own.add(s); push(seasons, s, h); }
   }
 
   const sorted = terms.map((_, i) => i).sort((a, b) => (terms[a] < terms[b] ? -1 : terms[a] > terms[b] ? 1 : 0));
@@ -432,8 +450,14 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
   }
   if (o.only) restrict(o.only.flatMap((c) => { const d = idx.byCode.get(c); return d === undefined ? [] : [d]; }));
 
-  let qw = content(words(query)).filter((w) => !QUERY_FILLER.has(w.raw));
-  if (!qw.length) qw = words(query).filter((w) => !QUERY_FILLER.has(w.raw));
+  // a lettered course number ("ch 101s", "ec 322e") reads as one code
+  const lettered = new Map<string, string>();
+  const plain = query.replace(/(\d{3})([a-z])(?![\p{L}\p{N}])/giu, (_, num: string, letter: string) => {
+    lettered.set(num, num + letter.toLowerCase());
+    return num;
+  });
+  let qw = content(words(plain)).filter((w) => !QUERY_FILLER.has(w.raw));
+  if (!qw.length) qw = words(plain).filter((w) => !QUERY_FILLER.has(w.raw));
   qw = qw.slice(0, 8);
   const qs = qw.map((w) => w.stem);
   const n = qs.length;
@@ -441,7 +465,7 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
   if (!n) {
     if (!allowed) return { hits: [], total: 0, ms: 0 };
     const pool: number[] = [];
-    for (let d = 0; d < N; d++) if (allowed[d] && !idx.docs[d].hidden) pool.push(d);
+    for (let d = 0; d < N; d++) if (allowed[d] && shown(idx.docs[d], allowed)) pool.push(d);
     // with nothing typed there is nothing to rank by, so the list reads like the Bulletin: school, department, then course number
     pool.sort((a, b) => {
       const x = idx.docs[a], y = idx.docs[b];
@@ -495,7 +519,7 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
       const span = Array.from({ length: j + deptLen - i }, (_, k) => i + k);
       const k = j + deptLen;
       if (k < n && isNum(qs[k]) && qs[k].length === 3) {
-        units.push({ span: [...span, k], docs: deptDocs, weight: 1, code: { num: qw[k].raw, school } });
+        units.push({ span: [...span, k], docs: deptDocs, weight: 1, code: { num: lettered.get(qw[k].raw) ?? qw[k].raw, school } });
         for (let m = i; m <= k; m++) structural.add(m);
         i = k + 1;
       } else {
@@ -533,10 +557,12 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
       let w = u.weight;
       if (u.code) {
         const num = idx.docs[d].num;
-        if (num === u.code.num || num.replace(/[a-z]+$/, "") === u.code.num) {
+        const stripped = num.replace(/[a-z]+$/, "") === u.code.num;
+        if (num === u.code.num || (stripped && idx.docs[d].home === undefined)) {
           exactCode[d] = 1;
           w = 1;
         }
+        else if (stripped) w = 1;
         else if (num.startsWith(u.code.num)) w = 0.9;
         else w = 0;
         if (w) codeHit[d] = 1;
@@ -670,7 +696,7 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
   for (const d of cand) {
     const doc = idx.docs[d];
     if (allowed && !allowed[d]) continue;
-    if (doc.hidden && !exactCode[d]) continue;
+    if (!exactCode[d] && !shown(doc, allowed)) continue;
     let covered = 0;
     let coveredAny = 0;
     let quality = 0;

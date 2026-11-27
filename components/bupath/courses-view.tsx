@@ -161,6 +161,13 @@ export function CoursesView() {
   );
 }
 
+/** "Runs in summer as CAS CH 101S" */
+function variantLine(v: { code: string; seasons: string[]; abroad: boolean }): string {
+  if (v.abroad) return `Runs abroad as ${v.code}`;
+  const when = v.seasons.length ? v.seasons.join(" and ") : null;
+  return when ? `Runs in ${when} as ${v.code}` : `Also runs as ${v.code}`;
+}
+
 function Detail({ c, plan, where, onClose }: { c: CourseInfo; plan: PlanState; where?: { status: MarkKind; where: string }; onClose: () => void }) {
   const [menu, setMenu] = useState(false);
   const now = termAt(new Date());
@@ -179,6 +186,8 @@ function Detail({ c, plan, where, onClose }: { c: CourseInfo; plan: PlanState; w
         <div className="cd-h"><span className="code">{c.code}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
         <div className="h2">{c.title}</div>
         <div className="sm mu">{c.credits} credits{where ? ` · ${where.where} · ${STATUS_TEXT[where.status]}` : ""}</div>
+        {c.variants?.map((v) => <div key={v.code} className="sm mu">{variantLine(v)}</div>)}
+        {c.variantOf && <div className="sm mu">The same course as {c.variantOf}</div>}
         {c.description && <p className="sm" style={{ marginTop: 8 }}>{c.description}</p>}
         {c.prerequisitesRaw && <><h5>Before this</h5><p className="sm">{c.prerequisitesRaw}</p></>}
         {counts.length > 0 && (

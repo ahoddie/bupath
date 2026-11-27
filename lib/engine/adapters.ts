@@ -282,4 +282,22 @@ export function fillCatalogGaps(catalog: ReadonlyMap<string, Course>, sections: 
       if (catalog.has(fourth)) c.prerequisites = { type: "course", course: fourth };
     }
   }
+  // a lettered schedule code (CAS CH 101S, a summer section; CAS EC 322E, an abroad one) stands in for its home course
+  const ran = new Map<string, Set<string>>();
+  for (const s of sections) {
+    if (!/\d[SE]$/.test(s.course_code) || !/^\d{3}[1568]$/.test(s.strm)) continue;
+    const season = parseStrm(s.strm).season;
+    const set = ran.get(s.course_code) ?? new Set<string>();
+    set.add(season.startsWith("summer") ? "summer" : season);
+    ran.set(s.course_code, set);
+  }
+  for (const c of [...catalog.values()].sort((a, b) => a.code.localeCompare(b.code))) {
+    if (!/\d[SE]$/.test(c.code)) continue;
+    const home = catalog.get(c.code.slice(0, -1));
+    if (!home) continue;
+    c.variantOf = home.code;
+    if (home.variants?.some((v) => v.code === c.code)) continue;
+    const order = ["fall", "spring", "summer"];
+    (home.variants ??= []).push({ code: c.code, seasons: order.filter((x) => ran.get(c.code)?.has(x)), abroad: !!c.abroadOnly });
+  }
 }

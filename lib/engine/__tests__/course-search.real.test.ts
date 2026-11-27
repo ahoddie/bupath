@@ -105,6 +105,17 @@ describe.skipIf(!hasCatalog)("course search on the BU catalog", () => {
     for (const h of got) expect(data.catalog.get(h.code)!.hubUnits.some((u) => units.includes(u)), `${q}: ${h.code}`).toBe(true);
   });
 
+  it("lists a summer code such as CAS CH 101S under its home course", () => {
+    const codes = (q: string, o = {}) => searchCourses(idx, q, { limit: 40, ...o }).hits.map((h) => h.code);
+    expect(codes("cas ch 101")[0]).toBe("CAS CH 101");
+    expect(codes("cas ch 101")).not.toContain("CAS CH 101S");
+    expect(codes("cas ch 101s")[0]).toBe("CAS CH 101S");
+    const summer = codes("", { dept: "CAS CH", season: "summer" });
+    expect(summer).toContain("CAS CH 101");
+    expect(summer.filter((c) => /\d[SE]$/.test(c) && data.catalog.has(c.slice(0, -1)))).toEqual([]);
+    expect(data.catalog.get("CAS CH 101")!.variants?.find((v) => v.code === "CAS CH 101S")?.seasons).toContain("summer");
+  });
+
   it("answers a query in well under 20 ms on average", () => {
     const qs = [...CASES, ...HUB_CASES].map(([q]) => q);
     for (const q of qs) searchCourses(idx, q, { limit: 10 }); // warm the code paths
