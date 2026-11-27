@@ -11,9 +11,22 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## The app
+
+Students open BUPath with no login. Everything they enter stays in their own browser (`localStorage` key `bupath-v4`).
+
+- **Home:** a welcome and four boxes for Plan, Progress, Courses and Export. Pick a college and programs, or read in a transcript, and BUPath fills in every semester to graduation.
+- **Plan:** one column per term. Drag a course to another term, or press and hold on a phone, and the plan checks itself again. Click or tap a course to open its details; a press that ends where it started counts as a tap, so a slightly shaky click still opens it. The details show what the course counts toward, one BU Hub list that marks the areas it fills for you, and the chance BU offers it each term. Courses picked for an elective, a choice list, a minor that takes any course or a Hub area list other courses that count the same way and run at least half the time that term, each with a Swap button. The summary panel shows progress for each requirement, with links to find more courses and to export the plan. Each item under "Still to fit in" opens Courses filtered to what that requirement accepts.
+- **Finishing sooner:** when a plan runs past four years, the Review step shows the ways to finish on time (summer terms, a fifth course, an overload, no gap semester) before the plan is built.
+- **Progress:** what's done, in progress and still to come, requirement by requirement.
+- **Courses:** search the whole BU catalog or only your own courses. Filter by college, department, BU Hub area, level, the term it's usually offered and prerequisites. A link from a requirement opens it with that requirement's filters set, shown as "Courses for …".
+- **Export:** a workbook for Google Sheets or Excel with the plan by term and a Requirements sheet (requirement, courses, still needed, status).
+
+Design rules live in `AGENTS.md`. The app frame (top bar, filter bar, details panel) and every term card's header use a light stone color around a white workspace.
+
 ## Backend
 
-Two server-side parts so far, both plain TypeScript with no AI. The same input always gives the same output. They're reachable through one API route but not wired to the UI yet.
+Two server-side parts so far, both plain TypeScript with no AI. The same input always gives the same output. The app reaches them through API routes.
 
 ```mermaid
 flowchart LR
@@ -61,6 +74,7 @@ Finds the course a student means from a code, a title, a nickname or a few words
 - **Matching:** each word in the query can match a title word exactly, as a prefix ("intro", "calc", "psych"), through a small hand-made list of abbreviations ("orgo", "lin alg", "diffeq"), or within a few typing errors (Damerau-Levenshtein, more edits for longer words). Description words count for less.
 - **Codes, departments and the Hub:** "ec101", "cas ec 101", "econ 101" and "comp sci 111" all read as codes, with department names and nicknames mapped to department codes. BU Hub names and codes ("qr2", "writing intensive", "social inquiry") pick courses that carry the unit.
 - **Ranking:** exact code first, then the whole title, then the query as a phrase in the title, then every word found in the title, then matches that need the description, then partial matches. Ties go to courses in the current Bulletin, that ran lately with many sections, at a lower level. An abroad-only copy of a home course stays out of the list unless its code is typed.
+- **Filters:** `POST /api/courses` also takes `school` (one prefix or several, like `SED,WED`), `dept`, `hub`, `level` (`100` to `400`, `500` for graduate), `season` (`fall`, `spring` or `summer`, from the schedule history), `open` (no prerequisites listed), `only` (a list of codes) and `need` (a requirement's named codes and pattern filters, matched with the audit's own `matchesFilter`). With a school set, the response lists its departments. Filters work with or without a query.
 - **Speed:** a few milliseconds a query on the full catalog of about 16,500 courses.
 
 The word lists live in `lib/engine/course-search-terms.ts`. `lib/engine/__tests__/course-search.real.test.ts` runs 61 student queries against the real catalog.

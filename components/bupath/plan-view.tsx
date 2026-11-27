@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import { ArrowRightLeft, ChevronDown, CircleMinus, Link2, Plane, Plus, RefreshCw, TriangleAlert, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowRightLeft, ChevronDown, CircleMinus, Download, Link2, Plane, Plus, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import { useCourseInfo } from "../../lib/bupath/courses";
 import { api } from "../../lib/bupath/api";
 import { useAsync } from "../../lib/bupath/use-async";
 import { LAYER_LABEL, hubName, shortProgramName } from "../../lib/bupath/labels";
 import {
-  addCourse, addOpenSlot, addTerm, advisorSlots, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
+  addCourse, addOpenSlot, coursesLinkFor, addTerm, advisorSlots, beforeBU, countsToward, courseIssues, findItem, graduationOf, historyCredits, historyStatus, historyStatusText,
   itemCredits, moveItem, pct, toEnginePlan, toStudent, programsCounting, removeItem, requirementLabel, setConfirmed, setName, termAt, termIssues, termLabel, viewTerms, worst, yearSpan,
   type HistoryEntry, type PlanState, type Setup, type UiItem, type ViewTerm, type Where,
 } from "../../lib/bupath/model";
@@ -411,9 +412,13 @@ function Overview({ plan, checking }: { plan: PlanState; checking: boolean }) {
       {wide.length > 0 && (
         <>
           <h5>Still to fit in</h5>
-          <IssueList issues={wide} max={4} />
+          <IssueList issues={wide.map((i) => ({ ...i, href: coursesLinkFor(a, i) }))} max={4} />
         </>
       )}
+      <div className="ov-go">
+        <Link className="btn s q" href="/courses"><Search strokeWidth={SW} />Find more courses</Link>
+        <Link className="btn s q" href="/export"><Download strokeWidth={SW} />Export your plan</Link>
+      </div>
     </div>
   );
 }

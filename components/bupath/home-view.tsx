@@ -49,7 +49,7 @@ export function HomeView() {
         <div className="home">
           <div>
             <h1 className="d">Welcome to BUPath</h1>
-            <p className="mu home-lede">Plan your BU course list with confidence, meeting the requirements for your major, minors, and the BU Hub with flexibility for electives and study abroad. Brought to you by StuGov IT.</p>
+            <p className="mu home-lede">Design your BU course list with confidence, meeting the requirements for your major, hub, and college with flexibility. Scope programs and study abroad with no login required. Brought to you by StuGov IT.</p>
             <div className="row home-cta">
               <Link className="btn pri big" href="/setup">{started ? "Continue your plan" : "Plan my courses"}<ArrowRight strokeWidth={SW} /></Link>
             </div>

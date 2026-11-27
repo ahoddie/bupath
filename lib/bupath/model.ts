@@ -2,6 +2,7 @@
    Requirement logic stays in the engine: this file only reshapes and edits data. */
 import { academicYear, isSummer, nextTerm, parseStrm, strmOf, targetGraduationStrm, termAt, termLabel } from "../engine/terms";
 import type { CourseSource, CourseStatus, Load, PlanFlag, PlanItem, PlanTerm, Strm, TermKind } from "../engine/types";
+import { HUB_GROUPS, shortProgramName } from "./labels";
 import type { AuditResult, Issue, Plan, RequirementsSummary, StudentInput, TranscriptResponse } from "./api";
 
 export { termLabel, termAt, isSummer, nextTerm, parseStrm };
@@ -451,3 +452,30 @@ export function programsCounting(audit: AuditResult | null, code: string): strin
 }
 
 export const pct = (p: number | undefined) => (p == null ? null : `${Math.round(p * 100)}%`);
+
+/**
+ * A link to the Courses page filtered to what a missing requirement accepts:
+ * its BU Hub area, its department and level, or the courses it names.
+ */
+export function coursesLinkFor(audit: AuditResult | null, issue: { setId?: string; path?: string }): string | null {
+  const set = audit?.sets.find((s) => s.setId === issue.setId);
+  const slot = set?.open.find((o) => o.path === issue.path);
+  if (!set || !slot || slot.unresolved) return null;
+  const p = new URLSearchParams();
+  p.set("for", set.layer === "hub" ? slot.label : `${set.layer === "college" ? set.name.split(":")[0] : shortProgramName(set.name)}: ${requirementLabel(audit, set.setId, slot.path) ?? slot.label}`);
+  const fs = slot.filters;
+  const only = fs.length === 1 && !slot.namedOptions.length ? fs[0] : null;
+  const keys = only ? Object.keys(only).filter((k) => (only as Record<string, unknown>)[k] != null) : [];
+  const lo = only?.min_number, hi = only?.max_number;
+  const bucket = lo ? (hi ? (Math.floor(lo / 100) === Math.floor(hi / 100) ? lo : null) : lo >= 500 ? 500 : null) : undefined;
+  if (only && keys.every((k) => ["hub", "school", "dept", "min_number", "max_number"].includes(k)) && bucket !== null && (only.hub || only.school)) {
+    /* filters the Courses page shows as its own menus */
+    if (only.hub) p.set("hub", only.hub);
+    if (only.school && only.dept) p.set("dept", `${only.school} ${only.dept}`);
+    else if (only.school) p.set("school", only.school);
+    if (bucket) p.set("level", String(Math.min(500, Math.floor(bucket / 100) * 100)));
+  } else if (slot.namedOptions.length || fs.length) {
+    p.set("need", JSON.stringify({ codes: slot.namedOptions.slice(0, 200), filters: fs }));
+  } else return null;
+  return `/courses?${p.toString()}`;
+}

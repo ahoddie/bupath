@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Search, X } from "lucide-react";
-import { api, type CourseInfo } from "../../lib/bupath/api";
-import { useCourseInfo, useCourseSearch } from "../../lib/bupath/courses";
+import { api, type CourseInfo, type SearchFilters } from "../../lib/bupath/api";
+import { useCourseSearch } from "../../lib/bupath/courses";
 import { HUB_GROUPS, LAYER_LABEL, shortProgramName } from "../../lib/bupath/labels";
 import { addCourse, countsToward, itemCredits, pct, plannedItems, termAt, termLabel, type PlanState, type Setup, type Where } from "../../lib/bupath/model";
 import { setPlan, useApp } from "../../lib/bupath/store";
@@ -15,15 +15,63 @@ const PAGE = 40;
 const ALL_HUB = "Every BU Hub area";
 const HUB_OPTIONS = [ALL_HUB, ...HUB_GROUPS.flatMap(([, u]) => u.map(([, n]) => n))];
 const hubCode = (name: string) => HUB_GROUPS.flatMap(([, u]) => u).find(([, n]) => n === name)?.[0];
+/* Colleges by course prefix; Wheelock courses carry SED and WED */
+const COLLEGES: [prefix: string, name: string][] = [
+  ["CAS", "College of Arts & Sciences"], ["CDS", "Computing & Data Sciences"], ["CFA", "College of Fine Arts"],
+  ["CGS", "College of General Studies"], ["COM", "College of Communication"], ["ENG", "College of Engineering"],
+  ["KHC", "Kilachand Honors College"], ["MET", "Metropolitan College"], ["QST", "Questrom School of Business"],
+  ["SAR", "Sargent College"], ["SHA", "School of Hospitality Administration"], ["SPH", "School of Public Health"],
+  ["SSW", "School of Social Work"], ["SED,WED", "Wheelock College of Education"], ["LAW", "School of Law"],
+  ["STH", "School of Theology"], ["GMS", "Graduate Medical Sciences"], ["MED", "School of Medicine"], ["SDM", "School of Dental Medicine"],
+];
+const ALL_COLLEGE = "Every college";
+const ALL_DEPT = "Every department";
+const LEVELS: [string, string][] = [["", "Every level"], ["100", "100 level"], ["200", "200 level"], ["300", "300 level"], ["400", "400 level"], ["500", "Graduate"]];
+const SEASONS: [string, string][] = [["", "Any term"], ["fall", "Fall"], ["spring", "Spring"], ["summer", "Summer"]];
+const PREREQ = ["Any", "Open to all"];
+const keyOf = (list: [string, string][], name: string) => list.find(([, n]) => n === name)?.[0] || undefined;
+const nameOf = (list: [string, string][], key: string) => list.find(([k]) => k === key)?.[1] ?? list[0][1];
 
 export function CoursesView() {
   const { plan, setup } = useApp() as { plan: PlanState; setup: Setup };
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<"all" | "plan">("all");
   const [hub, setHub] = useState(ALL_HUB);
+  const [college, setCollege] = useState(ALL_COLLEGE);
+  const [dept, setDept] = useState(ALL_DEPT);
+  const [level, setLevel] = useState("");
+  const [season, setSeason] = useState("");
+  const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [sel, setSel] = useState<CourseInfo | null>(null);
+  /* a link from a requirement still to fit in: what it's for and, when it names courses, those courses */
+  const [need, setNeed] = useState<{ label: string; match: SearchFilters["need"] | null } | null>(null);
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (!p.size) return;
+    const h = p.get("hub");
+    const hubN = h ? HUB_GROUPS.flatMap(([, u]) => u).find(([c]) => c === h)?.[1] : undefined;
+    if (hubN) setHub(hubN);
+    const d = p.get("dept");
+    const sch = p.get("school") ?? d?.split(" ")[0];
+    const col = sch ? COLLEGES.find(([k]) => k.split(",").includes(sch)) : undefined;
+    if (col) setCollege(col[1]);
+    if (d && col) setDept(d);
+    const lv = p.get("level");
+    if (lv && LEVELS.some(([k]) => k === lv)) setLevel(lv);
+    let match: SearchFilters["need"] | null = null;
+    try { match = JSON.parse(p.get("need") ?? "null"); } catch { /* a link from an older version */ }
+    const label = p.get("for");
+    if (label) setNeed({ label, match });
+    setMode("all");
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
   const hubF = hubCode(hub);
+  const school = keyOf(COLLEGES, college);
+  const deptF = school && dept !== ALL_DEPT ? dept : undefined;
+  const filtered = !!(hubF || school || level || season || open || need?.match);
+  const clear = () => { setHub(ALL_HUB); setCollege(ALL_COLLEGE); setDept(ALL_DEPT); setLevel(""); setSeason(""); setOpen(false); setNeed(null); setLimit(PAGE); };
+  const set = <T,>(f: (v: T) => void) => (v: T) => { f(v); setLimit(PAGE); };
 
   const where = useMemo(() => {
     const m = new Map<string, { status: MarkKind; where: string }>();
@@ -32,18 +80,17 @@ export function CoursesView() {
     return m;
   }, [plan, setup]);
 
-  const search = useCourseSearch(q, { hub: hubF, limit, enabled: mode === "all" });
-  const mine = [...where.keys()];
-  const mineInfo = useCourseInfo(mode === "plan" ? mine : []);
+  const mine = useMemo(() => [...where.keys()].sort(), [where]);
+  const search = useCourseSearch(q, { hub: hubF, school, dept: deptF, level, season, open, only: mode === "plan" ? mine : undefined, need: need?.match ?? undefined, limit });
   const needle = q.trim().toLowerCase();
-  const mineList = mode === "plan"
-    ? mine.map((c) => mineInfo.get(c) ?? ({ code: c, title: "", credits: 0, hubUnits: [], catalogYears: [] } as CourseInfo))
-      .filter((c) => (!needle || c.code.toLowerCase().includes(needle) || c.title.toLowerCase().includes(needle)) && (!hubF || c.hubUnits.includes(hubF)))
-      .sort((a, b) => a.code.localeCompare(b.code))
+  /* courses from a transcript that the catalog leaves out still show under Yours */
+  const found = new Set(search.courses.map((c) => c.code));
+  const outside = mode === "plan" && !filtered && !search.loading && search.total <= search.courses.length
+    ? mine.filter((c) => !found.has(c) && (!needle || c.toLowerCase().includes(needle))).map((c) => ({ code: c, title: "", credits: 0, hubUnits: [], catalogYears: [] } as CourseInfo))
     : [];
-  const list = mode === "plan" ? mineList : search.courses;
-  const total = mode === "plan" ? mineList.length : search.total;
-  const browsing = mode === "plan" || !!needle || !!hubF;
+  const list = [...search.courses, ...outside];
+  const total = search.total + outside.length;
+  const browsing = mode === "plan" || !!needle || filtered;
 
   return (
     <div className="page">
@@ -56,11 +103,25 @@ export function CoursesView() {
               <button aria-pressed={mode === "all"} onClick={() => setMode("all")}>BU catalog</button>
               <button aria-pressed={mode === "plan"} onClick={() => setMode("plan")}>Yours</button>
             </div>
-            <div className="cs-hub"><Listbox label="BU Hub area" value={hub} options={HUB_OPTIONS} onChange={(v) => { setHub(v); setLimit(PAGE); }} /></div>
           </div>
+          <div className="cs-f">
+            <Listbox label="College" value={college} options={[ALL_COLLEGE, ...COLLEGES.map(([, n]) => n)]} onChange={set((v: string) => { setCollege(v); setDept(ALL_DEPT); })} />
+            {school && <Listbox label="Department" value={dept} options={[ALL_DEPT, ...search.departments.filter((d) => d !== dept), ...(dept !== ALL_DEPT ? [dept] : [])].sort((a, b) => (a === ALL_DEPT ? -1 : b === ALL_DEPT ? 1 : a.localeCompare(b)))} onChange={set(setDept)} />}
+            <Listbox label="BU Hub area" value={hub} options={HUB_OPTIONS} onChange={set(setHub)} />
+            <Listbox label="Level" value={nameOf(LEVELS, level)} options={LEVELS.map(([, n]) => n)} onChange={set((v: string) => setLevel(keyOf(LEVELS, v) ?? ""))} />
+            <Listbox label="Usually offered" value={nameOf(SEASONS, season)} options={SEASONS.map(([, n]) => n)} onChange={set((v: string) => setSeason(keyOf(SEASONS, v) ?? ""))} />
+            <Listbox label="Prerequisites" value={open ? PREREQ[1] : PREREQ[0]} options={PREREQ} onChange={set((v: string) => setOpen(v === PREREQ[1]))} />
+            {filtered && <button className="btn s cs-clear" onClick={clear}><X strokeWidth={SW} />Clear filters</button>}
+          </div>
+          {need && (
+            <div className="cs-need">
+              <span>Courses for <b>{need.label}</b></span>
+              <button className="ib" onClick={() => { setNeed(null); clear(); }} aria-label="Show every course"><X strokeWidth={SW} /></button>
+            </div>
+          )}
           <section className="term" aria-label="Course list" aria-busy={search.loading}>
-            {mode === "all" && search.error && <div className="cs-e"><ErrorNote onRetry={search.retry}>{search.error}</ErrorNote></div>}
-            {mode === "all" && search.loading && !list.length && <div className="cs-e"><Loading>Searching the BU catalog</Loading></div>}
+            {search.error && <div className="cs-e"><ErrorNote onRetry={search.retry}>{search.error}</ErrorNote></div>}
+            {search.loading && !list.length && <div className="cs-e"><Loading>Searching the BU catalog</Loading></div>}
             {list.map((c) => {
               const w = where.get(c.code);
               return (
@@ -76,11 +137,11 @@ export function CoursesView() {
                 </div>
               );
             })}
-            {!browsing && <div className="cs-e sm mu">Search by code, title or BU Hub area to browse {search.catalogSource ? "every BU course" : "the catalog"}</div>}
-            {browsing && !list.length && !search.loading && !search.error && <div className="cs-e sm mu">Another code, title or area may find it</div>}
-            {mode === "all" && search.total > list.length && (
+            {!browsing && <div className="cs-e sm mu">Search by code or title, or pick a college or BU Hub area, to browse {search.catalogSource ? "every BU course" : "the catalog"}</div>}
+            {browsing && !list.length && !search.loading && !search.error && <div className="cs-e sm mu">Another code, title or filter may find it</div>}
+            {search.total > search.courses.length && (
               <button className="add" onClick={() => setLimit((l) => l + PAGE)} disabled={search.loading}>
-                <Plus strokeWidth={SW} />{search.loading ? "Loading more" : `Show more · ${search.total - list.length} left`}
+                <Plus strokeWidth={SW} />{search.loading ? "Loading more" : `Show more · ${search.total - search.courses.length} left`}
               </button>
             )}
           </section>

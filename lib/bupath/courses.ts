@@ -2,7 +2,7 @@
 
 /* Catalog details (titles, credits, BU Hub units) fetched once per course and kept in memory. */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { api, errorText, type CourseInfo } from "./api";
+import { api, errorText, type CourseInfo, type SearchFilters } from "./api";
 
 const known = new Map<string, CourseInfo | null>();
 const pending = new Set<string>();
@@ -75,26 +75,28 @@ export function useCourseInfo(codes: (string | null | undefined)[]): { get: (cod
   return useMemo(() => ({ get: (code: string) => known.get(code) ?? undefined, error: failed }), [v]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-export type SearchState = { courses: CourseInfo[]; total: number; loading: boolean; error: string | null; catalogSource: string | null };
+export type SearchState = { courses: CourseInfo[]; total: number; loading: boolean; error: string | null; catalogSource: string | null; departments: string[] };
 
 /** Debounced catalog search. An empty query with no filter returns nothing. */
-export function useCourseSearch(q: string, opts: { hub?: string; dept?: string; limit?: number; enabled?: boolean; offset?: number } = {}): SearchState & { retry: () => void } {
-  const [s, setS] = useState<SearchState>({ courses: [], total: 0, loading: false, error: null, catalogSource: null });
+export function useCourseSearch(q: string, opts: SearchFilters & { limit?: number; enabled?: boolean; offset?: number } = {}): SearchState & { retry: () => void } {
+  const [s, setS] = useState<SearchState>({ courses: [], total: 0, loading: false, error: null, catalogSource: null, departments: [] });
   const [tick, setTick] = useState(0);
-  const { hub, dept, limit = 8, enabled = true, offset = 0 } = opts;
-  const active = enabled && (q.trim().length > 0 || !!hub || !!dept);
+  const { hub, dept, school, level, season, open, only, need, limit = 8, enabled = true, offset = 0 } = opts;
+  const onlyKey = only ? only.join("|") : null;
+  const needKey = need ? JSON.stringify(need) : null;
+  const active = enabled && (q.trim().length > 0 || !!hub || !!dept || !!school || !!level || !!season || !!open || !!only || !!need);
   useEffect(() => {
     if (!active) return;
     const ctl = new AbortController();
     const t = setTimeout(() => {
       setS((p) => ({ ...p, loading: true, error: null }));
-      api.search({ q, hub, dept, limit, offset }, ctl.signal).then(
-        (r) => { rememberCourses(r.courses); setS({ courses: r.courses, total: r.total, loading: false, error: null, catalogSource: r.catalogSource }); },
+      api.search({ q, hub, dept, school, level, season, open, only: onlyKey === null ? undefined : onlyKey ? onlyKey.split("|") : [], need: needKey ? JSON.parse(needKey) : undefined, limit, offset }, ctl.signal).then(
+        (r) => { rememberCourses(r.courses); setS({ courses: r.courses, total: r.total, loading: false, error: null, catalogSource: r.catalogSource, departments: r.departments ?? [] }); },
         (e) => { if ((e as Error).name !== "AbortError") setS((p) => ({ ...p, loading: false, error: errorText(e) })); },
       );
     }, 180);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [q, hub, dept, limit, offset, active, tick]);
-  const empty: SearchState = { courses: [], total: 0, loading: false, error: null, catalogSource: s.catalogSource };
+  }, [q, hub, dept, school, level, season, open, onlyKey, needKey, limit, offset, active, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const empty: SearchState = { courses: [], total: 0, loading: false, error: null, catalogSource: s.catalogSource, departments: [] };
   return { ...(active ? s : empty), retry: () => setTick((x) => x + 1) };
 }

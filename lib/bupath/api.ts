@@ -10,6 +10,8 @@ import type { Plan, Strm } from "../engine/types";
 import type { Issue } from "../engine/validate";
 import type { InputIssue } from "../engine/validate-input";
 
+/** Catalog search filters: school prefixes ("CAS" or "SED,WED"), department ("CAS EC"), BU Hub unit, level, season, no prerequisites, only these codes. */
+export type SearchFilters = { hub?: string; dept?: string; school?: string; level?: string; season?: string; open?: boolean; only?: string[]; need?: { codes?: string[]; filters?: import("../engine/types").PatternFilter[] } };
 export type { AbroadProgramSummary, AuditResult, ElectiveAlternative, HubAlternative, LateOption, LatePlan, CapacityResult, CourseInfo, InputIssue, Issue, Plan, ProgramSummary, SetSource, StudentInput, TranscriptResponse };
 
 export type RequirementsSummary = { sources: SetSource[]; issues: BuildIssue[]; totalCredits: number };
@@ -62,7 +64,7 @@ export const api = {
   electiveAlternatives: (b: Student & { plan: Plan; code: string; strm: Strm }, signal?: AbortSignal) =>
     post<{ requirement: string; program: string; alternatives: ElectiveAlternative[] }>("/api/engine/elective-alternatives", b, signal),
   courses: (codes: string[], signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", { codes }, signal),
-  search: (q: { q: string; hub?: string; dept?: string; limit?: number; offset?: number }, signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", q, signal),
+  search: (q: { q: string } & SearchFilters & { limit?: number; offset?: number }, signal?: AbortSignal) => post<CourseSearchResponse>("/api/courses", q, signal),
   abroad: (signal?: AbortSignal) => post<{ programs: AbroadProgramSummary[] }>("/api/abroad", {}, signal),
 };
 

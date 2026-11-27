@@ -28,7 +28,9 @@ import {
   STOPWORDS,
   SYNONYMS,
 } from "./course-search-terms";
-import type { Catalog, Course, OfferingHistory } from "./types";
+import { parseStrm } from "./terms";
+import { matchesFilter } from "./rules";
+import type { Catalog, Course, OfferingHistory, PatternFilter } from "./types";
 
 // ---------------------------------------------------------------- words
 
@@ -149,6 +151,12 @@ export interface CourseSearchIndex {
   deptOnly: Map<string, number[]>;
   schools: Map<string, number[]>;
   hubs: Map<string, number[]>;
+  /** Level bucket ("100" to "400", "500" for graduate courses) -> courses */
+  levels: Map<string, number[]>;
+  /** "fall", "spring", "summer" -> courses the schedule shows running in that season */
+  seasons: Map<string, number[]>;
+  /** Courses with no prerequisites listed */
+  open: number[];
   intro: Int32Array;
   deptAliases: Alias[];
   hubAliases: Alias[];
@@ -212,6 +220,15 @@ export function courseSearchIndex(catalog: Catalog, signals: SearchSignals = {})
   const schools = new Map<string, number[]>();
   const hubs = new Map<string, number[]>();
   const intro: number[] = [];
+  const levels = new Map<string, number[]>();
+  const seasons = new Map<string, number[]>();
+  const open: number[] = [];
+  const ranIn = new Map<string, Set<string>>();
+  if (signals.history) for (const [code, recs] of signals.history.byCourse) {
+    const set = new Set<string>();
+    for (const r of recs) { const s = parseStrm(r.strm).season; set.add(s.startsWith("summer") ? "summer" : s); }
+    ranIn.set(code, set);
+  }
 
   for (const c of [...catalog.values()].sort((a, b) => a.code.localeCompare(b.code))) {
     const d = docs.length;
@@ -245,6 +262,9 @@ export function courseSearchIndex(catalog: Catalog, signals: SearchSignals = {})
     push(schools, c.schoolPrefix, d);
     for (const h of c.hubUnits) push(hubs, h, d);
     if (level > 0 && level <= 100) intro.push(d);
+    if (level > 0) push(levels, String(Math.min(500, level)), d);
+    for (const s of ranIn.get(c.code) ?? []) push(seasons, s, d);
+    if (!c.prerequisites && !c.prerequisitesRaw?.trim()) open.push(d);
   }
 
   // abroad-only copies of a home course: the same department's number or title, or a specific
@@ -285,7 +305,7 @@ export function courseSearchIndex(catalog: Catalog, signals: SearchSignals = {})
   const synonyms = new Map<string, string[][]>(Object.entries(SYNONYMS).map(([k, v]) => [phrase(k).join(" "), v.map(phrase)]));
 
   const idx: CourseSearchIndex = {
-    docs, byCode, termId, terms, titlePost, descPost, sorted, tri, depts, deptOnly, schools, hubs,
+    docs, byCode, termId, terms, titlePost, descPost, sorted, tri, depts, deptOnly, schools, hubs, levels, seasons, open,
     intro: Int32Array.from(intro), deptAliases, hubAliases, schoolAlias, synonyms, buildMs: 0,
   };
   idx.buildMs = Math.round(performance.now() - t0);
@@ -296,6 +316,18 @@ export function courseSearchIndex(catalog: Catalog, signals: SearchSignals = {})
 // ---------------------------------------------------------------- query
 
 export interface SearchOptions {
+  /** Only courses of these school prefixes ("CAS", or "SED,WED"). */
+  school?: string | null;
+  /** Only courses at this level ("100" to "400", "500" for graduate). */
+  level?: string | null;
+  /** Only courses the schedule shows running in this season ("fall", "spring", "summer"). */
+  season?: string | null;
+  /** Only courses with no prerequisites listed. */
+  open?: boolean;
+  /** Only these course codes. */
+  only?: string[] | null;
+  /** Only courses a requirement accepts: the codes it names or any course matching one of its filters. */
+  need?: { codes?: string[]; filters?: PatternFilter[] } | null;
   /** Only courses carrying this BU Hub unit. */
   hub?: string | null;
   /** Only courses in this department, "CAS EC". */
@@ -365,6 +397,8 @@ function aliasAt(list: Alias[], qs: string[], i: number): Alias | null {
 
 const isNum = (s: string) => /^\d+$/.test(s);
 
+const catalogOf = new WeakMap<CourseSearchIndex, Catalog>();
+
 export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOptions = {}): SearchResult {
   const t0 = performance.now();
   const limit = Math.max(1, o.limit ?? 20);
@@ -380,6 +414,23 @@ export function searchCourses(idx: CourseSearchIndex, query: string, o: SearchOp
   };
   if (o.hub) restrict(idx.hubs.get(o.hub));
   if (o.dept) restrict(idx.depts.get(o.dept) ?? idx.deptOnly.get(o.dept));
+  if (o.school) restrict(o.school.split(",").flatMap((s) => idx.schools.get(s) ?? []));
+  if (o.level) restrict(idx.levels.get(o.level));
+  if (o.season) restrict(idx.seasons.get(o.season));
+  if (o.open) restrict(idx.open);
+  if (o.need) {
+    const named = new Set(o.need.codes ?? []);
+    const fs = o.need.filters ?? [];
+    let catalog = catalogOf.get(idx);
+    if (!catalog) catalogOf.set(idx, (catalog = new Map(idx.docs.map((d) => [d.course.code, d.course]))));
+    const ok: number[] = [];
+    for (let d = 0; d < N; d++) {
+      const code = idx.docs[d].course.code;
+      if (named.has(code) || fs.some((f) => matchesFilter(code, f, catalog))) ok.push(d);
+    }
+    restrict(ok);
+  }
+  if (o.only) restrict(o.only.flatMap((c) => { const d = idx.byCode.get(c); return d === undefined ? [] : [d]; }));
 
   let qw = content(words(query)).filter((w) => !QUERY_FILLER.has(w.raw));
   if (!qw.length) qw = words(query).filter((w) => !QUERY_FILLER.has(w.raw));

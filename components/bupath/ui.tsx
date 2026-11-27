@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { Check, CircleHelp, Info, LoaderCircle, Lock, OctagonAlert, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
+import { ArrowRight, Check, CircleHelp, Info, LoaderCircle, Lock, OctagonAlert, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
 import { useCourseSearch } from "../../lib/bupath/courses";
 import { hubName } from "../../lib/bupath/labels";
 import type { Severity, Status } from "../../lib/bupath/model";
@@ -35,14 +36,16 @@ export function IssueMark({ severity, small }: { severity: Severity; small?: boo
   return <Icon className={`im ${severity}${small ? " s" : ""}`} strokeWidth={SW} role="img" aria-label={SEV_TEXT[severity]} />;
 }
 
-export function IssueList({ issues, max }: { issues: { severity: Severity; reason: string; code: string }[]; max?: number }) {
+export function IssueList({ issues, max }: { issues: { severity: Severity; reason: string; code: string; href?: string | null }[]; max?: number }) {
   const [all, setAll] = useState(false);
   if (!issues.length) return null;
   const shown = all || !max ? issues : issues.slice(0, max);
   return (
     <ul className="iss">
       {shown.map((i, k) => (
-        <li key={i.code + k} className={i.severity}><IssueMark severity={i.severity} small /><span>{i.reason}</span></li>
+        <li key={i.code + k} className={i.severity}>{i.href
+          ? <Link className="iss-a" href={i.href}><IssueMark severity={i.severity} small /><span>{i.reason}</span><ArrowRight className="iss-go" strokeWidth={SW} aria-hidden="true" /></Link>
+          : <><IssueMark severity={i.severity} small /><span>{i.reason}</span></>}</li>
       ))}
       {max && issues.length > max && (
         <li><button type="button" className="btn s q" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${issues.length}`}</button></li>
