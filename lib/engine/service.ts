@@ -15,7 +15,8 @@ import { buildRequirements, setsForEntry, type BuiltRequirements, type ProgramSe
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
-import { evalPrereq, nodeName } from "./rules";
+import { evalPrereq, nodeName, sameCourse } from "./rules";
+import { abroadEntries } from "./abroad";
 import { codesMatching } from "./catalog-index";
 import type { CourseRecord, OfferingPrediction, PatternFilter, Plan, Preferences, RuleNode, Strm, Student } from "./types";
 import { validatePlan, type Issue } from "./validate";
@@ -454,6 +455,85 @@ export function electiveAlternatives(
   }
   const alternatives = [...checked.filter((x) => x.keepsHub), ...checked.filter((x) => !x.keepsHub)].slice(0, limit);
   return { requirement: nodeName(pick.node), program: setOf.get(pick.x.setId)?.name ?? "", alternatives };
+}
+
+export interface AbroadAlternative {
+  code: string;
+  title: string;
+  credits: number;
+  hubUnits: string[];
+  /** The program lists it as required. */
+  required: boolean;
+  /** Requirements it counts toward with the swap made: set id, layer and the requirement's name. */
+  counts: { setId: string; layer: string; requirement: string }[];
+  /** Whether every requirement the plan meets stays met after the swap. */
+  keeps: boolean;
+}
+
+/**
+ * For a course or open slot in a term abroad: the program's other courses the student can take there
+ * (not already planned, prerequisites met by then). Each is audited with the swap made and says what it
+ * counts toward; ones that keep every requirement met come first, then the ones that count toward more.
+ */
+export function abroadAlternatives(
+  data: EngineData,
+  req: StudentRequest & { plan: Plan; strm: Strm; code?: string | null; limit?: number },
+): { program: string; programId: string; alternatives: AbroadAlternative[] } {
+  const s = check(req);
+  if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
+  if (typeof req.strm !== "string") throw new RequestError("strm is required");
+  const { student, built } = studentOf(data, s);
+  const term = req.plan.terms.find((t) => t.strm === req.strm);
+  const pid = term?.abroadProgramId ?? student.prefs.abroadTerms.find((a) => a.strm === req.strm)?.programId;
+  const program = pid ? data.abroadPrograms.get(pid) : undefined;
+  if (!term || !program) return { program: "", programId: pid ?? "", alternatives: [] };
+  const auditOf = (plan: Plan) =>
+    audit({ catalog: data.catalog, sets: student.programs, pool: buildPool(student.history, plan, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm }), accelerated: built.accelerated, options: { totalCredits: built.totalCredits } });
+  const base = auditOf(req.plan);
+  const missing = (r: AuditResult) => r.sets.reduce((n, x) => n + x.open.reduce((m, o) => m + (o.unresolved ? 0 : o.missingCourses), 0), 0);
+  const baseMissing = missing(base);
+  const taken = [...student.history.map((h) => h.code), ...req.plan.terms.flatMap((t) => t.items.map((i) => i.code).filter((c): c is string => !!c))].filter((c) => c !== req.code);
+  const has = (code: string) => taken.some((t) => sameCourse(code, t, data.catalog));
+  const pool = buildPool(student.history, req.plan, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm });
+  const before = pool.filter((p) => !p.strm || p.strm < req.strm);
+  const done = new Set(before.map((p) => p.code));
+  const creditsEarned = before.reduce((n, p) => n + p.credits, 0);
+  const setOf = new Map(student.programs.map((x) => [x.id, x]));
+  const nodeAt = (setId: string, path: string): RuleNode | undefined => {
+    let n: RuleNode | undefined = setOf.get(setId)?.tree;
+    for (const i of path.split(".").slice(1).map(Number)) n = n && "children" in n && Array.isArray(n.children) ? n.children[i] : undefined;
+    return n;
+  };
+  // the item the swap replaces: the course, else one open slot in the term
+  const at = req.code ? term.items.findIndex((i) => i.code === req.code) : term.items.findIndex((i) => !i.code);
+  const found: (AbroadAlternative & { n: number })[] = [];
+  for (const e of abroadEntries(program, data.catalog)) {
+    const code = e.codes.find((c) => data.catalog.has(c) && !has(c) && c !== req.code);
+    if (!code || e.codes.some((c) => c === req.code || has(c))) continue;
+    const c = data.catalog.get(code)!;
+    if (c.level >= 600 || !evalPrereq(c.prerequisites, { catalog: data.catalog, done, creditsEarned }).met) continue;
+    const swapped: Plan = {
+      ...req.plan,
+      terms: req.plan.terms.map((t) => {
+        if (t.strm !== req.strm) return t;
+        const items = t.items.slice();
+        const item = { code, credits: c.credits, for: [], reason: "", probability: 1 };
+        if (at >= 0) items[at] = item;
+        else items.push(item);
+        return { ...t, items };
+      }),
+    };
+    const r = auditOf(swapped);
+    const counts = r.assignments
+      .filter((x) => x.code === code && setOf.get(x.setId)?.layer !== "university")
+      .map((x) => {
+        const node = nodeAt(x.setId, x.path);
+        return { setId: x.setId, layer: setOf.get(x.setId)?.layer ?? "", requirement: node ? nodeName(node) : "" };
+      });
+    found.push({ code, title: c.title, credits: c.credits, hubUnits: c.hubUnits, required: e.required, counts, keeps: missing(r) <= baseMissing, n: found.length });
+  }
+  found.sort((x, y) => Number(y.keeps) - Number(x.keeps) || y.counts.length - x.counts.length || Number(y.required) - Number(x.required) || x.code.localeCompare(y.code));
+  return { program: program.name, programId: program.id, alternatives: found.slice(0, Math.min(24, req.limit ?? 12)).map(({ n: _n, ...a }) => a) };
 }
 
 export const MAX_OFFERING_LOOKUPS = 2000;

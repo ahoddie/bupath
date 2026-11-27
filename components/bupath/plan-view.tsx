@@ -226,6 +226,7 @@ export function PlanView() {
             {cr} credits
           </span>
         </div>
+        {abroad && p.abroadProgramName && <div className="t-prog">{p.abroadProgramName}</div>}
         {hist.map(historyRow)}
         {p && rowsWithSlot(t.strm, items)}
         {own.length > 0 && <div className="t-iss"><IssueList issues={own} max={2} /></div>}
@@ -313,7 +314,7 @@ export function PlanView() {
           </div>
         </div>
         <aside className="pv-rail" aria-label="Details" ref={railRef}>
-          {selItem ? <ItemDetail plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={closeDetail} />
+          {selItem ? <ItemDetail key={selItem.item.id} plan={plan} item={selItem.item} where={selItem.where} title={titleOf(selItem.item)} hub={selItem.item.code ? info.get(selItem.item.code)?.hubUnits ?? [] : []} onClose={closeDetail} />
             : selHist ? <HistoryDetail plan={plan} e={selHist} now={now} title={info.get(selHist.code)?.title ?? selHist.printed ?? selHist.title} hub={info.get(selHist.code)?.hubUnits ?? []} onClose={closeDetail} />
             : focus ? <IssuePanel plan={plan} severity={focus} onPick={setSel} onClose={() => setFocus(null)} />
             : (
@@ -454,11 +455,12 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
   const moveTo = (to: Where) => { setPlan((st) => moveItem(st, item.id, to)); setMenu(false); };
   const targets: Where[] = [...plan.terms.map((t) => t.strm as Where), RAIL];
   const termCr = (w: Where) => itemCredits(w === RAIL ? plan.rail : plan.terms.find((t) => t.strm === w)?.items ?? []);
+  const abroadTerm = where === RAIL ? undefined : plan.terms.find((t) => t.strm === where && t.kind === "abroad");
   return (
     <div className="cd">
-      <div className="cd-h"><span className="code">{item.code ?? "Open slot"}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
+      <div className="cd-h"><span className="code">{item.code ?? (abroadTerm ? "Abroad" : "Open slot")}</span><button className="ib" onClick={onClose} aria-label="Close"><X strokeWidth={SW} /></button></div>
       <div className="h2">{title}</div>
-      <div className="sm mu">{item.credits} credits · {termText}{item.probability != null && !Number.isNaN(item.probability) ? ` · ${pct(item.probability)} chance BU offers it then` : ""}</div>
+      <div className="sm mu">{item.credits} credits · {termText}{abroadTerm ? (abroadTerm.abroadProgramName ? ` · ${abroadTerm.abroadProgramName}` : "") : item.probability != null && !Number.isNaN(item.probability) ? ` · ${pct(item.probability)} chance BU offers it then` : ""}</div>
       {issues.length > 0 && <div className="cd-iss"><IssueList issues={issues} /></div>}
       <h5>Justification</h5>
       <p className="sm">{item.movedFrom ? `You moved this from ${item.movedFrom === RAIL ? "To place" : termLabel(item.movedFrom)}. ` : ""}{item.reason}</p>
@@ -469,8 +471,9 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
         </div>
       )}
       {item.code && hub.length > 0 && <><h5>BU Hub</h5><HubUnits units={hub} counted={hubCounted(plan, item.code)} /></>}
-      {item.code && where !== RAIL && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
-      {item.code && where !== RAIL && <ElectiveAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
+      {abroadTerm && <AbroadAlternatives plan={plan} item={item} strm={abroadTerm.strm} onSwap={onClose} />}
+      {item.code && where !== RAIL && !abroadTerm && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
+      {item.code && where !== RAIL && !abroadTerm && <ElectiveAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
       {!item.code && (
         <>
           <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose course" : "Fill this slot"}</h5>
@@ -509,6 +512,35 @@ function HubAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; item: 
           {list.map((a) => (
             <li key={a.code}>
               <span className="alt-t"><span className="code">{a.code}</span> {a.title}<span className="sm mu"> · {a.units.map(hubName).join(", ")} · {pct(a.probability)} chance</span></span>
+              <button className="btn s q" aria-label={`Swap in ${a.code}`}
+                onClick={() => { setPlan((st) => addCourse(st, { code: a.code, credits: a.credits, title: a.title }, strm, item.id)); onSwap(); }}>Swap</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** A course or open slot in a term abroad: the program's other courses, each with what it would count toward. */
+function AbroadAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; item: UiItem; strm: Strm; onSwap: () => void }) {
+  const { setup } = useApp() as { setup: Setup };
+  const r = useAsync(`${item.code ?? item.id}|${strm}|${plan.checkedKey ?? plan.rev}|abroad`, (signal) =>
+    api.abroadAlternatives({ student: toStudent(setup), plan: toEnginePlan(plan), code: item.code, strm }, signal));
+  const list = r.data?.alternatives ?? [];
+  if (!r.loading && !r.error && !list.length) return null;
+  const toward = (a: (typeof list)[number]) => {
+    const names = [...new Set(a.counts.map((c) => (c.layer === "hub" ? "BU Hub" : shortProgramName(setName(plan, c.setId)))))];
+    return names.length ? `Counts toward ${names.join(", ")}` : "Elective credit";
+  };
+  return (
+    <>
+      <h5>{r.data?.program ? `More ${r.data.program} courses` : "More courses from this program"}</h5>
+      {r.error ? <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote> : r.loading && !r.data ? <Loading>Finding the program's other courses</Loading> : (
+        <ul className="alts hub-alts">
+          {list.map((a) => (
+            <li key={a.code}>
+              <span className="alt-t"><span className="code">{a.code}</span> {a.title}<span className="sm mu"> · {a.credits} credits · {toward(a)}{a.required ? " · Required by the program" : ""}{a.keeps ? "" : " · leaves a requirement to plan"}</span></span>
               <button className="btn s q" aria-label={`Swap in ${a.code}`}
                 onClick={() => { setPlan((st) => addCourse(st, { code: a.code, credits: a.credits, title: a.title }, strm, item.id)); onSwap(); }}>Swap</button>
             </li>

@@ -1797,6 +1797,7 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       label: parseStrm(t.strm).label,
       kind: t.kind,
       abroadProgramId: t.abroad?.id,
+      ...(t.abroad ? { abroadProgramName: t.abroad.name } : {}),
       items: t.items.slice().sort((a, b) => Number(!!b.locked) - Number(!!a.locked) || (a.code ?? "~").localeCompare(b.code ?? "~")),
     }));
 

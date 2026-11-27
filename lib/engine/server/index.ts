@@ -26,6 +26,7 @@ export const checkPlan = withData(svc.checkPlan);
 export const lookupOfferings = withData(svc.lookupOfferings);
 export const hubAlternatives = withData(svc.hubAlternatives);
 export const electiveAlternatives = withData(svc.electiveAlternatives);
+export const abroadAlternatives = withData(svc.abroadAlternatives);
 export const lateOptions = withData(svc.lateOptions);
 
 /** Where the data came from and how long loading took. */

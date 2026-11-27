@@ -3,6 +3,7 @@
  * chooser. Returns { programs: AbroadProgramSummary[] }.
  */
 import "server-only";
+import { abroadEntries, abroadLoad } from "@/lib/engine/abroad";
 import { engineData } from "@/lib/engine/node/engine-data";
 
 export interface AbroadProgramSummary {
@@ -12,12 +13,27 @@ export interface AbroadProgramSummary {
   terms: string[];
   creditsMin: number | null;
   creditsMax: number | null;
+  /** Credits a term there holds. */
+  credits: number;
+  /** BU courses on its list (0 when its pages list none). */
+  courses: number;
+  /** "London, United Kingdom" */
+  place: string | null;
 }
 
 export async function POST() {
-  const { abroadPrograms } = await engineData();
+  const { abroadPrograms, catalog } = await engineData();
   const programs: AbroadProgramSummary[] = [...abroadPrograms.values()]
-    .map((p) => ({ id: p.id, name: p.name, terms: p.terms.map((t) => t.toLowerCase()), creditsMin: p.creditsMin ?? null, creditsMax: p.creditsMax ?? null }))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      terms: p.terms.map((t) => t.toLowerCase()),
+      creditsMin: p.creditsMin ?? null,
+      creditsMax: p.creditsMax ?? null,
+      credits: abroadLoad(p),
+      courses: p.offeredCourses.length ? abroadEntries(p, catalog).length : 0,
+      place: [p.city, p.country].filter(Boolean).join(", ") || null,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return Response.json({ programs });
 }

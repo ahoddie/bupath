@@ -19,7 +19,7 @@ import { audit, buildPool } from "../audit";
 import { loadEngineData, type EngineData } from "../node/engine-data";
 import { DEFAULT_DATA_DIR } from "../node/load-bupath-data";
 import { coursesNamed, evalPrereq, sameCourse } from "../rules";
-import { listPrograms, requirementsFor, runPlan, type StudentRequest } from "../service";
+import { abroadAlternatives, listPrograms, requirementsFor, runPlan, type StudentRequest } from "../service";
 import type { AbroadProgram, Strm } from "../types";
 
 const NOW = "2268";
@@ -71,6 +71,22 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("every study abr
     }
     return best;
   };
+
+  it("offers the program's other courses as swaps for a course abroad, each with what it counts toward", () => {
+    const req = request("cas", "cas-ba-economics", { strm: TERM.fall, programId: "london-study-abroad" });
+    const r = runPlan(data, req);
+    const t = r.plan.terms.find((x) => x.strm === TERM.fall)!;
+    const code = t.items.find((i) => i.code)!.code!;
+    const alt = abroadAlternatives(data, { ...req, plan: r.plan, strm: TERM.fall, code });
+    expect(alt.program).toBe("London Study Abroad");
+    expect(alt.alternatives.length).toBeGreaterThan(3);
+    const planned = new Set(r.plan.terms.flatMap((x) => x.items.map((i) => i.code)));
+    for (const a of alt.alternatives) {
+      expect(data.abroadPrograms.get("london-study-abroad")!.offeredCourses).toContain(a.code);
+      expect(planned.has(a.code)).toBe(false);
+    }
+    expect(alt.alternatives.some((a) => a.counts.some((c) => c.setId.startsWith("cas-ba-economics")))).toBe(true);
+  }, 60_000);
 
   it("plans a term on each of the 161 programs", () => {
     const programs = [...data.abroadPrograms.values()].sort((a, b) => a.id.localeCompare(b.id));

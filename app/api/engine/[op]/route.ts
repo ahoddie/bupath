@@ -16,6 +16,7 @@ const ops: Record<string, (body: never) => Promise<unknown>> = {
   offerings: (b) => engine.lookupOfferings(b),
   "hub-alternatives": (b) => engine.hubAlternatives(b),
   "elective-alternatives": (b) => engine.electiveAlternatives(b),
+  "abroad-alternatives": (b) => engine.abroadAlternatives(b),
   "late-options": (b) => engine.lateOptions(b),
 };
 

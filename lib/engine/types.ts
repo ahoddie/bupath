@@ -430,6 +430,8 @@ export interface PlanTerm {
   label: string;
   kind: TermKind;
   abroadProgramId?: string;
+  /** The abroad program's name, for showing the term. */
+  abroadProgramName?: string;
   items: PlanItem[];
 }
 
