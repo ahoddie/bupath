@@ -1645,20 +1645,20 @@ export function planDegree(input: PlannerInput): PlannerResult {
     const used = ugTerms().filter((t) => t.items.length > 0);
     return used.length ? used[used.length - 1].strm : null;
   };
-  // fall and spring terms before graduation carry the full course load (16 credits at four courses):
+  // fall and spring terms before graduation carry the course load the student chose (3, 4 or 5 courses):
   // a light term first pulls a course forward from the latest term it fits from, then takes an elective
   {
-    const full = (t: TermSlot) => Math.min(stdCredits(t), stdCourses(t) * cpc);
+    const full = (t: TermSlot) => Math.min(t.maxCredits, t.maxCourses * cpc);
     const movable = (c: string, from: TermSlot, t: TermSlot) => {
       const w = chosen.get(c);
       return !!w && !w.graduate && !lockedCodes.has(c) && !coreCodes.has(c) && from.kind !== "graduate" &&
         !coreqOf(c).length && !coreqHolders(c).length &&
-        fits(c, t, { timing: true, cap: false, slack: false, threshold: true, fair: true }, [c]) && earlyEnough(c, t) && orderOk(c, t.strm);
+        fits(c, t, { timing: true, cap: false, slack: false, threshold: true, fair: true }, [c], false) && earlyEnough(c, t) && orderOk(c, t.strm);
     };
     for (const t of ugTerms()) {
       const grad = lastUsed();
       if (!grad || t.strm >= grad || t.strm > target || !stretchable(t)) continue;
-      while (creditsIn(t) + cpc <= full(t) && countIn(t) < stdCourses(t)) {
+      while (creditsIn(t) + cpc <= full(t) && countIn(t) < t.maxCourses) {
         let moved = false;
         for (const from of ugTerms().filter((u) => u.strm > t.strm).reverse()) {
           const it = from.items.find((i) => i.code && i.credits >= FULL_SIZE && creditsIn(t) + i.credits <= full(t) && movable(i.code, from, t));

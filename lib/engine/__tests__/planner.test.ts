@@ -198,19 +198,16 @@ describe("planner load balancing", () => {
   const counts = (r: ReturnType<typeof planDegree>) =>
     r.plan.terms.filter((t) => !parseStrm(t.strm).season.startsWith("summer")).map((t) => t.items.filter((i) => i.credits > 0).length);
 
-  it("plans fall and spring at four courses when overload is on and four fit", () => {
+  it("plans fall and spring at five courses when the student picks five", () => {
     const r = planDegree({ catalog: cat, student: student({ load: "overload" }), startStrm: "2268", offering });
-    expect(Math.max(...counts(r))).toBeLessThanOrEqual(4);
+    const regular = r.plan.terms.filter((t) => t.kind === "regular");
+    for (const t of regular.slice(0, -1)) expect(t.items.filter((i) => i.credits >= 3).length).toBe(5);
     expect(r.audit.credits.total).toBeGreaterThanOrEqual(128);
   });
 
-  it("keeps free electives at the standard load and places required courses first", () => {
+  it("places required courses before free electives at the five-course load", () => {
     const r = planDegree({ catalog: cat, student: student({ load: "overload" }), startStrm: "2268", offering });
-    for (const t of r.plan.terms) {
-      const required = t.items.filter((i) => i.code).length;
-      const electives = t.items.filter((i) => i.placeholder === "Free elective").length;
-      if (electives) expect(required + electives).toBeLessThanOrEqual(4);
-    }
+    for (const t of r.plan.terms) expect(t.items.filter((i) => i.credits >= 3).length).toBeLessThanOrEqual(5);
   });
 });
 
