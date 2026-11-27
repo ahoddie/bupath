@@ -107,4 +107,4 @@ BUPATH_SUPABASE_KEY=<the publishable key>
 
 The publishable key (it starts with `sb_publishable_`) is under Project Settings → API Keys in Supabase. Running locally, the same two lines go in `.env.local`, which git leaves out of every commit, so each place that runs BUPath gets the values set on its own.
 
-`npm run build` is the build command, and the app needs no other settings.
+`npm run build` is the build command, and the app needs no other settings. The build reads the program list from Supabase once and saves it with the app, so the program picker opens at once; Next.js refreshes it daily. The rest of the catalog starts loading when the setup page opens, reading the section totals from `course_offering_totals`, so it is ready by the time the plan is built.

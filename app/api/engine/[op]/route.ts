@@ -6,7 +6,7 @@ import * as engine from "@/lib/engine/server";
 
 const ops: Record<string, (body: never) => Promise<unknown>> = {
   status: () => engine.engineStatus(),
-  programs: () => engine.listPrograms(),
+  warm: async () => engine.warmUp(),
   transcript: (b) => engine.importTranscript(b),
   "check-input": (b) => engine.checkInput(b),
   audit: (b) => engine.runAudit(b),

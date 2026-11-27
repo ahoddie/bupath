@@ -116,19 +116,40 @@ export interface ProgramSummary {
 /** Schools whose degrees BUPath plans for: every full-time undergraduate college. Metropolitan College serves part-time and evening students, so its programs stay off the list. */
 const PLANNED_SCHOOL = (school: string) => school !== "met";
 
+/** One program in one Bulletin year: all the program list needs. */
+export interface ProgramListRow {
+  program_id: string;
+  catalog_year: string;
+  name: string;
+  kind: string;
+  school_id: string;
+  degree: string | null;
+  hasRules: boolean;
+  honorsFor: string[];
+}
+
 /** Programs students can choose, newest Bulletin first per program. */
-export function listPrograms(data: EngineData): { programs: ProgramSummary[]; currentCatalogYear: string } {
+export function summarizePrograms(rows: ProgramListRow[], currentCatalogYear: string): { programs: ProgramSummary[]; currentCatalogYear: string } {
   const by = new Map<string, ProgramSummary>();
-  for (const p of [...data.library.programs].sort((a, b) => b.catalog_year.localeCompare(a.catalog_year))) {
+  for (const p of [...rows].sort((a, b) => b.catalog_year.localeCompare(a.catalog_year))) {
     if (!PLANNED_SCHOOL(p.school_id)) continue;
     const s = by.get(p.program_id);
     if (s) s.catalogYears.push(p.catalog_year);
-    else {
-      const forPrograms = honorsFor(p);
-      by.set(p.program_id, { id: p.program_id, name: p.name, kind: p.kind, school: p.school_id, degree: p.degree ?? null, catalogYears: [p.catalog_year], hasRules: !!p.rule_tree, ...(forPrograms.length ? { forPrograms } : {}) });
-    }
+    else
+      by.set(p.program_id, {
+        id: p.program_id, name: p.name, kind: p.kind, school: p.school_id, degree: p.degree, catalogYears: [p.catalog_year], hasRules: p.hasRules,
+        ...(p.honorsFor.length ? { forPrograms: p.honorsFor } : {}),
+      });
   }
-  return { programs: [...by.values()].sort((a, b) => a.name.localeCompare(b.name)), currentCatalogYear: data.currentCatalogYear };
+  return { programs: [...by.values()].sort((a, b) => a.name.localeCompare(b.name)), currentCatalogYear };
+}
+
+export function listPrograms(data: EngineData): { programs: ProgramSummary[]; currentCatalogYear: string } {
+  const rows = data.library.programs.map((p) => ({
+    program_id: p.program_id, catalog_year: p.catalog_year, name: p.name, kind: p.kind, school_id: p.school_id, degree: p.degree ?? null,
+    hasRules: !!p.rule_tree, honorsFor: honorsFor(p),
+  }));
+  return summarizePrograms(rows, data.currentCatalogYear);
 }
 
 export interface TranscriptRequest {

@@ -4,7 +4,8 @@
  * and then works only on the student's own data.
  */
 import "server-only";
-import { engineData } from "../node/engine-data";
+import { cacheLife } from "next/cache";
+import { engineData, readSupabaseProgramList } from "../node/engine-data";
 import * as svc from "../service";
 
 export type * from "../service";
@@ -16,7 +17,27 @@ const withData =
   async (...a: A): Promise<Awaited<R>> =>
     await fn(await engineData(), ...a);
 
+/**
+ * The program list, cached by Next.js for a day and built into the deployed app, so the picker opens
+ * at once. It comes from a small read of the programs alone; the full data stands in where Supabase
+ * is not configured.
+ */
+export async function cachedProgramList() {
+  "use cache";
+  cacheLife("days");
+  const light = await readSupabaseProgramList();
+  if (light) return svc.summarizePrograms(light.rows, light.currentCatalogYear);
+  return svc.listPrograms(await engineData());
+}
+
 export const listPrograms = withData(svc.listPrograms);
+
+/** Starts loading the full data without waiting for it, so a plan built a moment later finds it ready. */
+export function warmUp() {
+  engineData().catch(() => undefined);
+  return { warming: true };
+}
+
 export const importTranscript = withData(svc.importTranscript);
 export const checkInput = withData(svc.checkInput);
 export const runAudit = withData(svc.runAudit);

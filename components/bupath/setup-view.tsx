@@ -35,6 +35,7 @@ const abroadTermLabel = (t: Strm) => (t.endsWith("5") ? `Summer ${parseStrm(t).y
 
 /** Programs for the chooser, loaded once per visit. */
 function usePrograms() {
+  useEffect(() => void api.warm(), []);
   return useAsync("programs", (signal) => api.programs(signal));
 }
 

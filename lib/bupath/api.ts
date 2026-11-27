@@ -46,7 +46,16 @@ async function post<T>(url: string, body: unknown, signal?: AbortSignal): Promis
 type Student = { student: StudentInput; now?: Strm };
 
 export const api = {
-  programs: (signal?: AbortSignal) => post<{ programs: ProgramSummary[]; currentCatalogYear: string }>("/api/engine/programs", {}, signal),
+  programs: async (signal?: AbortSignal) => {
+    const res = await fetch("/api/engine/programs", { signal }).catch((e: Error) => {
+      if (e.name === "AbortError") throw e;
+      throw new ApiError("BUPath's server is out of reach right now", 0);
+    });
+    if (!res.ok) throw new ApiError(`BUPath's server had a problem (${res.status})`, res.status);
+    return (await res.json()) as { programs: ProgramSummary[]; currentCatalogYear: string };
+  },
+  /** Starts the server loading the catalog, so the plan built after setup comes back quickly. */
+  warm: () => post<{ warming: boolean }>("/api/engine/warm", {}).catch(() => undefined),
   transcriptFile: (file: File, signal?: AbortSignal) => {
     const form = new FormData();
     form.append("file", file);

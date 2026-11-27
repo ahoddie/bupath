@@ -29,6 +29,7 @@ import { backtestOfferings, fitOfferingModel, OFFERING_MODEL_VERSION, type Offer
 import { buildOfferingTable, horizon, offeringLookup, type OfferingTable } from "../offering-table";
 import type { OfferingLookup } from "../planner";
 import type { LayerSetFile, RequirementLibrary } from "../requirements";
+import type { ProgramListRow } from "../service";
 import { coursesNamed, parseCode } from "../rules";
 import { academicYear, termAt } from "../terms";
 import type { AbroadProgram, Catalog, Course, OfferingHistory, RuleNode, Strm } from "../types";
@@ -153,25 +154,110 @@ function readJsonSource(dir: string): RawData {
 
 // ---------------------------------------------------------------- local Supabase (PostgREST, no client library)
 
-async function readSupabaseSource(url: string, key: string): Promise<RawData> {
+/** Reads PostgREST tables: whole tables in 1000-row pages, every request sharing one small pool. */
+function supabaseReader(url: string, key: string) {
   const headers = { apikey: key, Authorization: `Bearer ${key}` };
-  const page = 1000;
-  const all = async <T>(path: string): Promise<T[]> => {
-    const out: T[] = [];
-    for (let from = 0; ; from += page) {
-      const res = await fetch(`${url}/rest/v1/${path}`, { headers: { ...headers, Range: `${from}-${from + page - 1}`, "Range-Unit": "items" } });
-      if (!res.ok) throw new Error(`Supabase ${path}: ${res.status}`);
-      const rows = (await res.json()) as T[];
-      out.push(...rows);
-      if (rows.length < page) return out;
+  const page = 1000; // PostgREST's row cap per request on Supabase
+  // every request shares one pool, so Supabase sees a handful at a time
+  let slots = 10;
+  const waiting: (() => void)[] = [];
+  const pooled = async <R>(job: () => Promise<R>): Promise<R> => {
+    if (slots > 0) slots--;
+    else await new Promise<void>((go) => waiting.push(go));
+    try {
+      return await job();
+    } finally {
+      const go = waiting.shift();
+      if (go) go();
+      else slots++;
     }
+  };
+  const fetchPage = <T>(path: string, from: number, count = false) =>
+    pooled(async () => {
+      for (let attempt = 0; ; attempt++) {
+        const res = await fetch(`${url}/rest/v1/${path}`, {
+          headers: { ...headers, Range: `${from}-${from + page - 1}`, "Range-Unit": "items", ...(count ? { Prefer: "count=exact" } : {}) },
+        });
+        if (res.status >= 500 && attempt < 2) continue; // a busy moment: ask again
+        if (!res.ok) throw new Error(`Supabase ${path}: ${res.status}`);
+        const total = Number(res.headers.get("content-range")?.split("/")[1]);
+        return { rows: (await res.json()) as T[], total };
+      }
+    });
+  // the first page brings the row count; the rest come in parallel, kept in order
+  const all = async <T>(path: string): Promise<T[]> => {
+    const first = await fetchPage<T>(path, 0, true);
+    if (!Number.isFinite(first.total)) {
+      // no count: read on one page at a time until a short page
+      const out = [...first.rows];
+      for (let from = page, rows = first.rows; rows.length === page; from += page) out.push(...(rows = (await fetchPage<T>(path, from)).rows));
+      return out;
+    }
+    const starts: number[] = [];
+    for (let from = page; from < first.total; from += page) starts.push(from);
+    const pages = await Promise.all(starts.map((from) => fetchPage<T>(path, from).then((r) => r.rows)));
+    return first.rows.concat(...pages);
+  };
+  return all;
+}
+
+/**
+ * The program list alone, straight from Supabase: three small reads (about 2,000 rows) in place of the
+ * whole catalog, so the program picker opens while the rest loads. Null when Supabase is not configured
+ * or does not answer.
+ */
+export async function readSupabaseProgramList(): Promise<{ rows: ProgramListRow[]; currentCatalogYear: string } | null> {
+  const url = process.env.BUPATH_SUPABASE_URL, key = process.env.BUPATH_SUPABASE_KEY;
+  if (!url || !key) return null;
+  try {
+    const all = supabaseReader(url, key);
+    const [programs, sets, honors] = await Promise.all([
+      all<{ id: string; school_id: string; kind: string; degree: string | null; name: string }>("programs?select=id,school_id,kind,degree,name&order=id"),
+      all<{ owner_type: string; owner_id: string; catalog_year: string; root_rule_id: number | null }>("requirement_sets?select=owner_type,owner_id,catalog_year,root_rule_id&order=id"),
+      all<{ scope: string; catalog_year: string; honors_for: unknown }>("program_policies?select=scope,catalog_year,honors_for:value->honors_for&value->honors_for=not.is.null"),
+    ]);
+    const honorsOf = new Map<string, string[]>();
+    for (const h of honors) {
+      const k = `${h.scope}@${h.catalog_year}`;
+      const ids = Array.isArray(h.honors_for) ? h.honors_for.filter((x): x is string => typeof x === "string") : [];
+      honorsOf.set(k, [...new Set([...(honorsOf.get(k) ?? []), ...ids])]);
+    }
+    const byId = new Map(programs.map((p) => [p.id, p]));
+    const rows: ProgramListRow[] = sets
+      .filter((x) => x.owner_type === "program")
+      .map((x) => {
+        const p = byId.get(x.owner_id);
+        return {
+          program_id: x.owner_id, catalog_year: x.catalog_year, name: p?.name ?? x.owner_id, kind: p?.kind ?? "major",
+          school_id: p?.school_id ?? x.owner_id.split("-")[0], degree: p?.degree ?? null, hasRules: x.root_rule_id != null,
+          honorsFor: honorsOf.get(`${x.owner_id}@${x.catalog_year}`) ?? [],
+        };
+      });
+    const years = [...new Set(sets.map((x) => x.catalog_year))].sort();
+    return { rows, currentCatalogYear: years[years.length - 1] ?? academicYear(termAt(new Date())) };
+  } catch {
+    return null;
+  }
+}
+
+async function readSupabaseSource(url: string, key: string): Promise<RawData> {
+  const all = supabaseReader(url, key);
+  type OfferingRow = NonNullable<RawData["offerings"]>[number];
+  // course_offering_totals holds the sums; a project loaded before it existed has only the view, which
+  // sums every section on each read, so the view is read a term at a time to keep each page quick
+  const offeringsByTerm = async (): Promise<OfferingRow[]> => {
+    const strms = (await all<{ strm: string }>("terms?select=strm&order=strm")).map((t) => t.strm);
+    const perTerm = await Promise.all(
+      strms.map((strm) => all<OfferingRow>(`course_offerings?select=course_code,strm,section_count,total_capacity,total_enrollment&strm=eq.${strm}&order=course_code`)),
+    );
+    return perTerm.flat().sort((a, b) => (a.course_code < b.course_code ? -1 : a.course_code > b.course_code ? 1 : a.strm < b.strm ? -1 : a.strm > b.strm ? 1 : 0));
   };
   type SetRow = { id: string; owner_type: string; owner_id: string; catalog_year: string; name: string; source_url: string; status: string; root_rule_id: number | null };
   type PolicyRow = { catalog_year: string; scope: string; kind: string; value: Record<string, unknown>; text: string };
   type ProgramRow = { id: string; school_id: string; kind: string; degree: string | null; name: string };
   const [courses, offerings, terms, sets, rules, policies, programs, abroad] = await Promise.all([
     all<CourseRow>("courses?select=*&order=code"),
-    all<NonNullable<RawData["offerings"]>[number]>("course_offerings?select=course_code,strm,section_count,total_capacity,total_enrollment&order=course_code,strm"),
+    all<OfferingRow>("course_offering_totals?select=course_code,strm,section_count,total_capacity,total_enrollment&order=course_code,strm").catch(() => offeringsByTerm()),
     all<TermRow>("terms?select=*&order=strm"),
     all<SetRow>("requirement_sets?select=id,owner_type,owner_id,catalog_year,name,source_url,status,root_rule_id&order=id"),
     all<{ id: number; tree: RuleNode }>("rules?select=id,tree&order=id"),
@@ -227,7 +313,7 @@ async function readSupabaseSource(url: string, key: string): Promise<RawData> {
 
 async function supabaseReachable(url: string, key: string): Promise<boolean> {
   try {
-    const res = await fetch(`${url}/rest/v1/catalog_years?select=year&limit=1`, { headers: { apikey: key }, signal: AbortSignal.timeout(800) });
+    const res = await fetch(`${url}/rest/v1/catalog_years?select=year&limit=1`, { headers: { apikey: key }, signal: AbortSignal.timeout(5000) });
     return res.ok;
   } catch {
     return false;
