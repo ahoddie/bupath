@@ -178,7 +178,11 @@ function supabaseReader(url: string, key: string) {
         const res = await fetch(`${url}/rest/v1/${path}`, {
           headers: { ...headers, Range: `${from}-${from + page - 1}`, "Range-Unit": "items", ...(count ? { Prefer: "count=exact" } : {}) },
         });
-        if (res.status >= 500 && attempt < 2) continue; // a busy moment: ask again
+        // a busy moment: wait a little longer each time, then ask again
+        if (res.status >= 500 && attempt < 4) {
+          await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+          continue;
+        }
         if (!res.ok) throw new Error(`Supabase ${path}: ${res.status}`);
         const total = Number(res.headers.get("content-range")?.split("/")[1]);
         return { rows: (await res.json()) as T[], total };
