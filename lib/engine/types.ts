@@ -432,6 +432,9 @@ export interface PlanItem {
   /** Calibrated offering probability in this term, when known. */
   probability?: number;
   reason: string;
+  /** For a requirement to confirm with an advisor: BU's wording for it and the page it comes from. */
+  note?: string;
+  sourceUrl?: string;
 }
 
 export interface PlanTerm {

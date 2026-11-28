@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import Link from "next/link";
-import { ArrowRightLeft, ChevronDown, CircleMinus, Download, Link2, Plane, Plus, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, CircleMinus, Download, ExternalLink, Link2, Plane, Plus, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import { useCourseInfo } from "../../lib/bupath/courses";
 import { api } from "../../lib/bupath/api";
 import { useAsync } from "../../lib/bupath/use-async";
@@ -474,6 +474,17 @@ function ItemDetail({ plan, item, where, title, hub, onClose }: { plan: PlanStat
       {abroadTerm && <AbroadAlternatives plan={plan} item={item} strm={abroadTerm.strm} onSwap={onClose} />}
       {item.code && where !== RAIL && !abroadTerm && <HubAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
       {item.code && where !== RAIL && !abroadTerm && <ElectiveAlternatives plan={plan} item={item} strm={where} onSwap={onClose} />}
+      {!item.code && (item.note || item.sourceUrl) && (
+        <>
+          <h5>What BU says</h5>
+          {item.note && <p className="sm">{item.note}</p>}
+          {item.sourceUrl && (
+            <div className="row" style={{ marginTop: 8 }}>
+              <a className="btn s q" href={item.sourceUrl} target="_blank" rel="noreferrer"><ExternalLink strokeWidth={SW} />Read it on bu.edu</a>
+            </div>
+          )}
+        </>
+      )}
       {!item.code && (
         <>
           <h5>{/^To confirm with an advisor: /.test(item.placeholder ?? "") ? "Choose course" : "Fill this slot"}</h5>

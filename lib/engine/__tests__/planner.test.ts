@@ -198,11 +198,16 @@ describe("planner load balancing", () => {
   const counts = (r: ReturnType<typeof planDegree>) =>
     r.plan.terms.filter((t) => !parseStrm(t.strm).season.startsWith("summer")).map((t) => t.items.filter((i) => i.credits > 0).length);
 
-  it("plans fall and spring at five courses when the student picks five", () => {
+  it("keeps a free elective out of a fifth course slot when five are allowed, unless the degree needs it for 128 credits", () => {
     const r = planDegree({ catalog: cat, student: student({ load: "overload" }), startStrm: "2268", offering });
     const regular = r.plan.terms.filter((t) => t.kind === "regular");
-    for (const t of regular.slice(0, -1)) expect(t.items.filter((i) => i.credits >= 3).length).toBe(5);
-    expect(r.audit.credits.total).toBeGreaterThanOrEqual(128);
+    const total = r.audit.credits.total;
+    for (const t of regular) {
+      const five = t.items.filter((i) => i.credits >= 3).length > 4;
+      const free = t.items.find((i) => !i.code && i.placeholder === "Free elective");
+      if (five && free) expect(total - free.credits, t.label).toBeLessThan(128);
+    }
+    expect(total).toBeGreaterThanOrEqual(128);
   });
 
   it("places required courses before free electives at the five-course load", () => {

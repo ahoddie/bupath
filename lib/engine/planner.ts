@@ -316,9 +316,11 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
   const inMet = student.programs.some((p) => p.id.startsWith("met-") || p.id === "school-met" || /^school-met\b/.test(p.id));
   // the Core Curriculum (its minor, or a Core section a program names) opens CAS CC courses
   const inCore = student.programs.some((p) => /core-curriculum/.test(p.id));
+  // Questrom's Cross-Functional Core (QST SM 323, 16 credits) is the business school's own junior semester
+  const inQst = student.programs.some((p) => p.id.startsWith("questrom-") || /^school-questrom\b/.test(p.id));
   const programOnly = (code: string) =>
     !historyCodes.has(code) && !prefs.mustTake.includes(code) && !lockedCodes.has(code) &&
-    ((/^CAS CC /.test(code) && !inCore) || (/^KHC /.test(code) && !inKhc) || (/^CGS /.test(code) && !cgsCal) || (/^MET /.test(code) && !inMet));
+    ((/^CAS CC /.test(code) && !inCore) || (/^KHC /.test(code) && !inKhc) || (/^CGS /.test(code) && !cgsCal) || (/^MET /.test(code) && !inMet) || (code === "QST SM 323" && !inQst));
   // between requisite options, a course that runs every term and in many sections (WR 120 over a one-section seminar)
   const avoidRank = (code: string) =>
     (programOnly(code) ? 50 : 0) + 1 - bestProb(code) + 0.5 / (1 + (input.typicalSections?.get(code) ?? 0));
@@ -451,6 +453,35 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
 
   const majorsTimed = (code: string) =>
     !interestDepts.has(code.slice(0, 6)) && rulesFor(code, timing, catalog, home).some((r) => !LEVEL_RULE_IDS.has(r.id) && r.kind === "year_window");
+  // a program's home department: the one most of its named courses come from ("ENG ME" for Mechanical Engineering)
+  // a course one of the student's programs places in given years (an honors thesis in the final year)
+  // comes in through that program, with its timing, rather than as a home-department elective
+  const timedCodes = new Set<string>();
+  {
+    const walk = (n: RuleNode | undefined, timed: boolean) => {
+      if (!n) return;
+      const here = timed || !!n.timing;
+      if (n.type === "course" && here) timedCodes.add(n.course);
+      if ("children" in n && Array.isArray(n.children)) n.children.forEach((c) => walk(c, here));
+    };
+    for (const p of student.programs) walk(p.tree, false);
+  }
+  const homeDeptOf = new Map<string, string | null>();
+  const homeDept = (setId: string): string | null => {
+    if (!homeDeptOf.has(setId)) {
+      const tree = student.programs.find((p) => p.id === setId)?.tree;
+      const counts = new Map<string, number>();
+      const walk = (n: RuleNode | undefined) => {
+        if (!n) return;
+        if (n.type === "course") counts.set(n.course.slice(0, 6), (counts.get(n.course.slice(0, 6)) ?? 0) + 1);
+        if ("children" in n && Array.isArray(n.children)) n.children.forEach(walk);
+      };
+      walk(tree);
+      const top = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+      homeDeptOf.set(setId, top && top[1] >= 3 ? top[0] : null);
+    }
+    return homeDeptOf.get(setId)!;
+  };
   const candidatesFor = (slot: OpenSlot, allOpen: OpenSlot[]): string[] => {
     const named = slot.namedOptions;
     const gradOk = slot.filters.some((f) => (f.min_number ?? 0) >= 500);
@@ -480,7 +511,10 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       // a short course (3 credits) leaves the degree a credit short later on
       const short = Math.max(0, cpc - cr(code));
       const widely = Math.min(3, Math.log2(1 + (input.typicalSections?.get(code) ?? 0))) * 0.5;
-      return others * 10 + bestProb(code) * 5 - prereqGap(code) * 12 - short * 1.5 - (catalog.get(code)?.level ?? 100) / 200 - variant + widely;
+      // among a program's open electives, its own department's courses come first, as an advisor would suggest
+      const home = slot.layer === "major" || slot.layer === "minor" ? homeDept(slot.setId) : null;
+      const own = home && code.startsWith(home + " ") && !timedCodes.has(code) && (catalog.get(code)?.level ?? 100) < 500 ? 2 : 0;
+      return others * 10 + bestProb(code) * 5 - prereqGap(code) * 12 - short * 1.5 - (catalog.get(code)?.level ?? 100) / 200 - variant + widely + own;
     };
     const scored = cands.map((code) => ({ code, s: score(code) }));
     scored.sort((a, b) => b.s - a.s || a.code.localeCompare(b.code));
@@ -530,7 +564,7 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     }
   }
 
-  const placeholders: { label: string; credits: number; for: { setId: string; path: string }; graduate: boolean }[] = [];
+  const placeholders: { label: string; credits: number; for: { setId: string; path: string }; graduate: boolean; note?: string; sourceUrl?: string }[] = [];
   // slots with no course found, reported only if still open once choosing is done
   const noCandidate = new Map<string, string>();
   // "any course" slots (CGS's electives outside CGS) fill last, from what the other requirements already chose
@@ -572,7 +606,7 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
             // a check on courses counted elsewhere ("one premodern course") adds no course of its own
             if (round === 0 && !anyCoursePass && !slot.overlap)
               for (let i = 0; i < Math.max(1, slot.missingCourses); i++)
-                placeholders.push({ label: `To confirm with an advisor: ${slot.label}`, credits: cpc, for: { setId: slot.setId, path: slot.path }, graduate });
+                placeholders.push({ label: `To confirm with an advisor: ${slot.label}`, credits: cpc, for: { setId: slot.setId, path: slot.path }, graduate, note: slot.note, sourceUrl: slot.sourceUrl });
             continue;
           }
           let needCourses = slot.missingCourses;
@@ -1631,6 +1665,9 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       continue;
     }
     addPlaceholder(t, ph.label, ph.credits, "Your advisor can confirm the course.", [ph.for]);
+    const added = t.items[t.items.length - 1];
+    if (ph.note) added.note = ph.note;
+    if (ph.sourceUrl) added.sourceUrl = ph.sourceUrl;
     flags.push({ code: "UNRESOLVED_REQUIREMENT", courses: [], strm: t.strm, reason: ph.label });
   }
 
@@ -1728,7 +1765,8 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       const from = termOf(strm)!;
       const item = from.items.find((i) => i.code === c)!;
       const target = regularUg()
-        .filter((t) => t.strm < strm && yearOf(t.strm) < yearOf(strm))
+        // past the standard load the elective stays an elective: the intro course keeps its later term
+        .filter((t) => t.strm < strm && yearOf(t.strm) < yearOf(strm) && t.items.filter((i) => i.code && i.credits >= FULL_SIZE).length < stdCourses(t))
         .find((t) => t.items.some((i) => !i.code && i.placeholder === "Free elective" && i.credits === item.credits) && fits(c, t, { ...TIERS[1], timing: false }, [c], false) && earlyEnough(c, t) && orderOk(c, t.strm));
       if (!target) continue;
       const slot = target.items.findIndex((i) => !i.code && i.placeholder === "Free elective" && i.credits === item.credits);
@@ -1784,21 +1822,24 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     return used.length ? used[used.length - 1].strm : null;
   };
   // fall and spring terms before graduation carry the course load the student chose (3, 4 or 5 courses):
-  // a light term first pulls a course forward from the latest term it fits from, then takes an elective
+  // a light term first pulls a course forward from the latest term it fits from (up to 4 courses), then takes an elective
   {
     const full = (t: TermSlot) => Math.min(t.maxCredits, t.maxCourses * cpc);
     const movable = (c: string, from: TermSlot, t: TermSlot) => {
       const w = chosen.get(c);
-      return !!w && !w.graduate && !lockedCodes.has(c) && !coreCodes.has(c) && from.kind !== "graduate" &&
+      // a course taken more than once (lessons, ensembles) keeps each of its terms
+      const times = allTerms().reduce((n, u) => n + u.items.filter((i) => i.code === c).length, 0);
+      return !!w && times === 1 && !w.graduate && !lockedCodes.has(c) && !coreCodes.has(c) && from.kind !== "graduate" &&
         !coreqOf(c).length && !coreqHolders(c).length &&
         fits(c, t, { timing: true, cap: false, slack: false, threshold: true, fair: true }, [c], false) && earlyEnough(c, t) && orderOk(c, t.strm);
     };
     for (const t of ugTerms()) {
       const grad = lastUsed();
       if (!grad || t.strm >= grad || t.strm > target || !stretchable(t)) continue;
-      while (creditsIn(t) + cpc <= full(t) && countIn(t) < t.maxCourses) {
+      for (let guard = 0; guard < 12 && creditsIn(t) + cpc <= full(t) && countIn(t) < t.maxCourses; guard++) {
         let moved = false;
-        for (const from of ugTerms().filter((u) => u.strm > t.strm).reverse()) {
+        // a course comes forward only up to the standard load: past it a later term keeps its own course
+        for (const from of countIn(t) < stdCourses(t) ? ugTerms().filter((u) => u.strm > t.strm).reverse() : []) {
           const it = from.items.find((i) => i.code && i.credits >= FULL_SIZE && creditsIn(t) + i.credits <= full(t) && movable(i.code, from, t));
           if (!it) continue;
           const c = it.code!;
@@ -1841,6 +1882,24 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       from.items.splice(at, 1);
       to.items.push({ ...item, reason: `Counts toward the ${BU_RULES.totalCredits} credits you need, in ${termLabel(to.strm)}, your lightest term.` });
     }
+  }
+
+  // a free elective is the first course to go from a term past the standard load, earliest term first:
+  // it moves to a term through graduation under the standard load, or leaves when the degree reaches 128 without it
+  if (gradStrm) {
+    const isFree = (i: PlanItem) => !i.code && i.placeholder === "Free elective";
+    const span = ugTerms().filter((u) => stretchable(u) && u.strm <= gradStrm && u.strm <= target);
+    for (const from of span)
+      while (countIn(from) > stdCourses(from) && from.items.some(isFree)) {
+        const at = from.items.findIndex(isFree);
+        const item = from.items[at];
+        const to = span
+          .filter((u) => u !== from && countIn(u) < stdCourses(u) && creditsIn(u) + item.credits <= stdCredits(u))
+          .sort((x, y) => countIn(x) - countIn(y) || x.strm.localeCompare(y.strm))[0];
+        if (!to && ugCredits() - item.credits < BU_RULES.totalCredits) break;
+        from.items.splice(at, 1);
+        if (to) to.items.push({ ...item, reason: `Counts toward the ${BU_RULES.totalCredits} credits you need, in ${termLabel(to.strm)}, a term with room.` });
+      }
   }
 
   const outTerms: PlanTerm[] = [...ugTerms().filter((t) => !gradStrm || t.strm <= gradStrm), ...gradTerms]

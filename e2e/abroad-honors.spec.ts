@@ -41,8 +41,8 @@ test.describe("study abroad", () => {
     await setUpNewStudent(page, "BA in Economics");
     await page.getByRole("button", { name: "Edit" }).first().click();
     await page.getByRole("button", { name: /^Optional/ }).click();
-    await page.getByRole("checkbox", { name: "Include a term abroad" }).check();
-    await page.getByRole("group", { name: "Which term?" }).getByRole("button", { name: /^Spring/ }).nth(1).click();
+    await page.getByRole("checkbox", { name: "Include terms abroad" }).check();
+    await page.getByRole("group", { name: "Which terms?" }).getByRole("button", { name: /^Spring/ }).nth(1).click();
     await page.getByRole("combobox", { name: "Program", exact: true }).fill("Madrid");
     await page.getByRole("option").first().click();
     await page.getByRole("button", { name: "Next", exact: true }).click();

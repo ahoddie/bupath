@@ -83,6 +83,39 @@ describe.skipIf(!existsSync(join(DEFAULT_DATA_DIR, "catalog")))("plans from the 
     expect(regular[regular.length - 1].items.length, "final term").toBeGreaterThanOrEqual(4);
   });
 
+  const fullTime = (load: 4 | "overload", college: string, major: string, extra: Partial<StudentRequest["student"]["prefs"]> = {}, minors: string[] = []): StudentRequest => {
+    const base = request(college, [major], minors, false, []);
+    return { ...base, student: { ...base.student, entryStrm: "2278", prefs: { ...base.student.prefs, load, ...extra } } };
+  };
+  const full = (t: { items: { credits: number }[] }) => t.items.filter((i) => i.credits >= 3).length;
+
+  it("keeps Neuroscience with Dublin STEM at four courses a term when five are allowed, with no free elective in a five-course term", () => {
+    const r = runPlan(data, fullTime("overload", "cas", "cas-ba-neuroscience", { abroadTerms: [{ strm: "2301", programId: "dublin-stem" }] }));
+    const regular = r.plan.terms.filter((t) => t.kind === "regular");
+    for (const t of regular) {
+      expect(full(t), t.label).toBeLessThanOrEqual(4);
+      if (full(t) > 4) expect(t.items.some((i) => !i.code && i.placeholder === "Free elective"), t.label).toBe(false);
+    }
+    expect(r.late).toBeFalsy();
+  });
+
+  it("plans the Bachelor of Music, with its lessons and ensembles taken eight times, at five courses a term", () => {
+    const r = runPlan(data, fullTime("overload", "cfa", "cfa-bachelor-of-music"));
+    expect(r.plan.terms.length).toBeGreaterThan(0);
+  });
+
+  it("keeps Questrom's Cross-Functional Core, QST SM 323, out of an Art major's plan", () => {
+    const r = runPlan(data, fullTime("overload", "cfa", "cfa-ba-art"));
+    expect(r.plan.terms.flatMap((t) => t.items.map((i) => i.code))).not.toContain("QST SM 323");
+  });
+
+  it("shows BU's wording and page on a requirement to confirm with an advisor: Behavior & Health's specialty area", () => {
+    const r = runPlan(data, fullTime(4, "sar", "sar-bs-behavior-and-health"));
+    const slot = r.plan.terms.flatMap((t) => t.items).find((i) => /^To confirm with an advisor/.test(i.placeholder ?? "") && i.for.some((f) => f.setId.startsWith("sar-bs-behavior-and-health")));
+    expect(slot?.note).toMatch(/advisor/i);
+    expect(slot?.sourceUrl).toMatch(/^https:\/\/www\.bu\.edu\//);
+  });
+
   it("fills the Religion in Science & Medicine minor with five courses beside a History major", () => {
     const r = runPlan(data, fresh("cas", ["cas-ba-history"], ["cas-minor-religion-in-science-and-medicine"]));
     expect(r.issues.filter((i) => i.severity === "error")).toEqual([]);

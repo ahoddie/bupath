@@ -21,14 +21,17 @@ test.describe("first visit: build a plan", () => {
     await expect(page.getByText("CAS EC 101").first()).toBeVisible();
   });
 
-  test("five courses a semester fills each fall and spring to five", async ({ page }) => {
+  test("five courses a semester keeps each fall and spring full time, with a fifth course only where the degree needs it", async ({ page }) => {
     await setUpNewStudent(page, "BA in Economics");
     await page.getByRole("button", { name: "Edit" }).nth(4).click();
     await page.getByRole("button", { name: "5 courses" }).click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await build(page);
     const terms = await regularTerms(page);
-    for (const t of terms.slice(0, -1)) expect(t.credits, t.label).toBeGreaterThanOrEqual(20);
+    for (const t of terms.slice(0, -1)) {
+      expect(t.credits, t.label).toBeGreaterThanOrEqual(16);
+      expect(t.credits, t.label).toBeLessThanOrEqual(20);
+    }
   });
 
   test("a major and a minor both show on the plan", async ({ page }) => {

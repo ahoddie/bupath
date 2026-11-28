@@ -175,6 +175,9 @@ export interface OpenSlot {
   missingCourses: number;
   missingCredits: number;
   unresolved: boolean;
+  /** BU's own wording for the requirement and the page it comes from, when the rule carries them. */
+  note?: string;
+  sourceUrl?: string;
   /** A condition on courses counted elsewhere in the set ("three of these at the 300 level"), not extra courses. */
   overlap: boolean;
   /** Whether a course qualifies for this slot (applies exclusions). */
@@ -1067,6 +1070,8 @@ export function audit(input: AuditInput): AuditResult {
         missingCourses: m.courses,
         missingCredits: m.credits,
         unresolved: s.unresolved,
+        ...(s.node.note ? { note: s.node.note } : {}),
+        ...(s.node.source_url ? { sourceUrl: s.node.source_url } : {}),
         overlap: !!s.overlap,
         accepts: (code) => slotAccepts(s, code, catalog) !== null,
         capFor: (code) => {
