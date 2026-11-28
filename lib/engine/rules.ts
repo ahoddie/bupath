@@ -58,6 +58,7 @@ export function matchesFilter(code: string, f: PatternFilter, catalog: Catalog):
   if (f.exclude?.some((x) => sameCourse(x, code, catalog))) return false;
   if (f.school && f.school !== p.school) return false;
   if (f.exclude_schools?.includes(p.school)) return false;
+  if (f.schools?.length && !f.schools.includes(p.school)) return false;
   if (f.dept && f.dept !== p.dept) return false;
   if (f.depts && !f.depts.includes(p.dept)) return false;
   if (f.min_number != null && p.numeric < f.min_number) return false;
@@ -103,7 +104,8 @@ export function describeFilter(f: PatternFilter): string {
   if (isUnresolvedFilter(f)) return f.free_text!;
   const parts: string[] = [];
   const dept = f.dept ?? (f.depts ? f.depts.join("/") : "");
-  if (f.school || dept) parts.push(`${f.school ?? ""} ${dept}`.trim());
+  const school = f.school ?? (f.schools?.length ? f.schools.join("/") : "");
+  if (school || dept) parts.push(`${school} ${dept}`.trim());
   if (f.min_number != null && f.max_number != null) parts.push(`numbered ${f.min_number}–${f.max_number}`);
   else if (f.min_number != null) parts.push(`at the ${f.min_number} level or above`);
   else if (f.max_number != null) parts.push(`numbered up to ${f.max_number}`);

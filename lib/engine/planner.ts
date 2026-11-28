@@ -379,8 +379,12 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     const c = catalog.get(code);
     const level = c?.level ?? 100;
     const widely = Math.min(3, Math.log2(1 + (input.typicalSections?.get(code) ?? 0))) * 0.5;
-    const timed = rulesFor(code, timing, catalog, home).some((r) => !LEVEL_RULE_IDS.has(r.id)) ? 6 : 0;
-    return bestProb(code) * 5 - timed - prereqGap(code) * 12 - Math.max(0, cpc - cr(code)) * 1.5 + (interestDepts.has(code.slice(0, 6)) ? 3 : 0) - (level - 100) / 50 + widely;
+    const rs = rulesFor(code, timing, catalog, home);
+    const timed = rs.some((r) => !LEVEL_RULE_IDS.has(r.id)) ? 6 : 0;
+    // a first-year seminar that runs in none of the year-1 terms left (EN 120 is fall only) gives way to one that does (WR 120)
+    const yearOne = rs.some((r) => r.kind === "first_fall" || (r.kind === "year_window" && r.maxYear === 1));
+    const misses = yearOne && !allTerms().some((t) => t.kind === "regular" && yearOfStudy(student.entryStrm, t.strm, !!student.cgs, transferYears(student)) === 1 && baseOffering(code, t.strm).probability >= threshold) ? 20 : 0;
+    return bestProb(code) * 5 - timed - misses - prereqGap(code) * 12 - Math.max(0, cpc - cr(code)) * 1.5 + (interestDepts.has(code.slice(0, 6)) ? 3 : 0) - (level - 100) / 50 + widely;
   };
   /**
    * The fewest Hub courses that cover the open Hub units. A course counts toward every unit it carries,
@@ -451,8 +455,10 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     return best.map((code) => ({ code, slots: covers.get(code)!.map((i) => slots[i]) }));
   };
 
+  // first-year writing is timed for every student, so it marks no seminar as a majors-only course
+  const SHARED_RULE_IDS = new Set(["first-year-writing"]);
   const majorsTimed = (code: string) =>
-    !interestDepts.has(code.slice(0, 6)) && rulesFor(code, timing, catalog, home).some((r) => !LEVEL_RULE_IDS.has(r.id) && r.kind === "year_window");
+    !interestDepts.has(code.slice(0, 6)) && rulesFor(code, timing, catalog, home).some((r) => !LEVEL_RULE_IDS.has(r.id) && !SHARED_RULE_IDS.has(r.id) && r.kind === "year_window");
   // a program's home department: the one most of its named courses come from ("ENG ME" for Mechanical Engineering)
   // a course one of the student's programs places in given years (an honors thesis in the final year)
   // comes in through that program, with its timing, rather than as a home-department elective
@@ -1645,6 +1651,45 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       if (terms[i].kind === "extra" && !terms[i].items.length && !terms.slice(i + 1).some((t) => t.items.length)) terms.splice(i, 1);
   }
 
+  // a first-year writing seminar pushed past year 1 (a first year of one term, filled before it was placed)
+  // trades terms with a year-1 course that has no year of its own and can follow later
+  for (const [c, at] of [...placedAt]) {
+    const wr = rulesOf(c).some((r) => r.kind === "first_fall" || (r.kind === "year_window" && r.maxYear === 1));
+    if (!wr || yearOf(at) <= 1 || lockedCodes.has(c)) continue;
+    const late = termOf(at)!;
+    const cItem = late.items.find((i) => i.code === c)!;
+    let done = false;
+    for (const u of allTerms().filter((x) => x.kind === "regular" && yearOf(x.strm) === 1 && x.strm < at)) {
+      if (done) break;
+      const cc = c;
+      if (offering(c, u.strm).probability < threshold) continue;
+      for (const x of [...u.items]) {
+        const o = x.code;
+        if (!o || x.credits !== cItem.credits || lockedCodes.has(o) || coreCodes.has(o) || earlyTimed(o) || coreqOf(o).length || coreqHolders(o).length || coreqOf(c).length) continue;
+        if (!timingOk(o, late) || !prereqOk(cc, u.strm) || offering(o, at).probability < threshold) continue;
+        removeFrom(o);
+        removeFrom(c);
+        putIn(u, cc, "", offering(cc, u.strm).probability);
+        putIn(late, o, "", offering(o, at).probability);
+        const okNow = prereqOk(o, at) && dependents(o).every((d) => !placedAt.has(d) || prereqOk(d, placedAt.get(d)!)) && !lockedDependent(o, at);
+        if (!okNow) {
+          removeFrom(o);
+          removeFrom(cc);
+          putIn(u, o, "", offering(o, u.strm).probability);
+          putIn(late, c, "", offering(c, at).probability);
+          Object.assign(u.items[u.items.length - 1], { for: x.for, reason: x.reason });
+          Object.assign(late.items[late.items.length - 1], { for: cItem.for, reason: cItem.reason });
+          continue;
+        }
+        Object.assign(u.items[u.items.length - 1], { for: cItem.for, reason: describe(cc, u, offering(cc, u.strm)) });
+        Object.assign(late.items[late.items.length - 1], { for: x.for, reason: describe(o, late, offering(o, late.strm)) });
+        for (let i = flags.length - 1; i >= 0; i--) if (flags[i].code === "TIMING_RELAXED" && flags[i].courses.includes(c)) flags.splice(i, 1);
+        done = true;
+        break;
+      }
+    }
+  }
+
   // ------------------------------------------------------------ 3. fill
   const ugTerms = () => terms.slice().sort((a, b) => a.strm.localeCompare(b.strm));
   const ugCredits = () => historyCredits + ugTerms().reduce((s, t) => s + creditsIn(t), 0);
@@ -1900,6 +1945,14 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
         from.items.splice(at, 1);
         if (to) to.items.push({ ...item, reason: `Counts toward the ${BU_RULES.totalCredits} credits you need, in ${termLabel(to.strm)}, a term with room.` });
       }
+  }
+
+  // a course a later pass moved back inside the target no longer runs past it
+  for (let i = flags.length - 1; i >= 0; i--) {
+    const f = flags[i];
+    if (f.code === "PAST_TARGET" && f.courses.length && f.courses.every((c) => { const at = placedAt.get(c); return !!at && at <= target; })) flags.splice(i, 1);
+    // and one a later pass moved into its years keeps its timing after all
+    else if (f.code === "TIMING_RELAXED" && f.courses.length && f.courses.every((c) => { const at = placedAt.get(c); const t = at ? termOf(at) : undefined; return !!t && at !== f.strm && timingOk(c, t); })) flags.splice(i, 1);
   }
 
   const outTerms: PlanTerm[] = [...ugTerms().filter((t) => !gradStrm || t.strm <= gradStrm), ...gradTerms]

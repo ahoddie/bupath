@@ -102,6 +102,8 @@ export interface PatternFilter {
   any_course?: boolean;
   /** School prefixes whose courses do not match ("CGS"). */
   exclude_schools?: string[];
+  /** School prefixes, any of which matches (["CAS", "GRS"] for a course renumbered between them). */
+  schools?: string[];
   /** Set when the rule could not be expressed with the other keys: the engine cannot evaluate it. */
   free_text?: string;
   /** Only courses taught in the department's language, the later courses of a language sequence. */
