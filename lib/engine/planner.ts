@@ -66,6 +66,9 @@ import { BU_RULES } from "./types";
 /** A course the planner picks for the student (not one a requirement names alone) runs at least this often. */
 const AUTO_PICK_MIN = 0.5;
 
+/** ROTC's Army, Navy and Air Force courses. */
+const ROTC_COURSE = /^OTP (MS|NS|AS) /;
+
 export type OfferingLookup = (code: string, strm: Strm) => OfferingPrediction;
 
 export interface PlannerOptions {
@@ -1003,17 +1006,21 @@ function planOnce(
   const creditsIn = (t: TermSlot) => t.items.reduce((s, i) => s + i.credits, 0);
   // the course load counts full-size courses; 1- and 2-credit ensembles and labs ride along under the credit line
   const FULL_SIZE = 3;
-  const countIn = (t: TermSlot) => t.items.filter((i) => i.credits >= FULL_SIZE).length;
+  // ROTC's courses meet on top of a full load, in their own year and season (MS 301 in the fall of year 3)
+  const isRotc = (code: string | null) => !!code && ROTC_COURSE.test(code);
+  const seat = (code: string | null, credits: number) => credits >= FULL_SIZE && !isRotc(code);
+  const countIn = (t: TermSlot) => t.items.filter((i) => seat(i.code, i.credits)).length;
+  const rotcIn = (t: TermSlot) => t.items.reduce((s, i) => s + (isRotc(i.code) ? i.credits : 0), 0);
   // fall and spring terms plan at the standard load; overload room opens only
   // when a required course has no other term (stretch), and electives never use it
   const stretchable = (t: TermSlot) => t.kind === "regular" || t.kind === "extra";
   const stdCourses = (t: TermSlot) => (stretchable(t) ? Math.min(t.maxCourses, BU_RULES.standardCourses) : t.maxCourses);
-  const stdCredits = (t: TermSlot) => (stretchable(t) ? Math.min(t.maxCredits, BU_RULES.overloadLine) : t.maxCredits);
+  const stdCredits = (t: TermSlot) => (stretchable(t) ? Math.min(t.maxCredits, BU_RULES.overloadLine + rotcIn(t)) : t.maxCredits);
   let stretch = false;
   const capCourses = (t: TermSlot) => (stretch ? t.maxCourses : stdCourses(t));
   const capCredits = (t: TermSlot) => (stretch ? t.maxCredits : stdCredits(t));
   const hasRoom = (t: TermSlot, codes: string[]) =>
-    countIn(t) + codes.filter((c) => cr(c) >= FULL_SIZE).length <= capCourses(t) &&
+    countIn(t) + codes.filter((c) => seat(c, cr(c))).length <= capCourses(t) &&
     creditsIn(t) + codes.reduce((s, c) => s + cr(c), 0) <= capCredits(t);
   const doneBefore = (strm: Strm) => {
     const s = new Set(history.filter((r) => !r.strm || r.strm < strm).map((r) => r.code));
@@ -1315,6 +1322,48 @@ function planOnce(
     flags.push({ code: "UNPLACED", courses: [code], reason: `Could not place ${code}: no term has room with its prerequisites met` });
   };
 
+  // ROTC first: each course in the fall or spring of its year (the hundreds digit), whichever it runs in.
+  // Its courses meet on campus, so a term abroad or a gap semester moves one to the next term at BU it runs in.
+  const rotcHome = new Map<string, TermSlot>();
+  {
+    const study = terms.filter((t) => t.kind !== "summer").sort((a, b) => a.strm.localeCompare(b.strm));
+    const odds = (code: string, t: TermSlot) => offering(code, t.strm).probability;
+    // a season the course runs in most years
+    const ROTC_RUNS = 0.5;
+    for (const code of [...chosen.keys()].filter((c) => isRotc(c) && !placedAt.has(c)).sort((a, b) => (parseCode(a)?.numeric ?? 0) - (parseCode(b)?.numeric ?? 0) || a.localeCompare(b))) {
+      const lvl = Math.floor((parseCode(code)?.numeric ?? 0) / 100);
+      if (lvl < 1 || lvl > 4 || !study.length) continue;
+      const want = Math.max(lvl, yearOf(study[0].strm));
+      // after the ROTC courses it builds on (NS 404 after NS 203)
+      const after = [...coursesNamed(catalog.get(code)?.prerequisites)].reduce((m, c) => (rotcHome.has(c) && rotcHome.get(c)!.strm > m ? rotcHome.get(c)!.strm : m), "");
+      const open = study.filter((u) => u.kind !== "abroad" && u.strm > after);
+      const byOdds = (x: TermSlot, y: TermSlot) => odds(code, y) - odds(code, x) || x.strm.localeCompare(y.strm);
+      // its own year in a season it runs in; a term away moves it to the next term at BU it runs in
+      const t =
+        open.filter((u) => yearOf(u.strm) === want && odds(code, u) >= ROTC_RUNS).sort(byOdds)[0] ??
+        open.find((u) => yearOf(u.strm) > want && odds(code, u) >= ROTC_RUNS) ??
+        open.filter((u) => yearOf(u.strm) === want).sort(byOdds)[0] ??
+        open.find((u) => yearOf(u.strm) >= want);
+      if (!t) continue;
+      const pred = offering(code, t.strm);
+      putIn(t, code, describe(code, t, pred), pred.probability);
+      lockedCodes.add(code);
+      rotcHome.set(code, t);
+      // the term holds its full load beside the ROTC course
+      t.maxCredits += cr(code);
+      if (yearOf(t.strm) !== want) {
+        const away = terms.find((u) => yearOf(u.strm) === want && u.kind === "abroad" && odds(code, u) >= ROTC_RUNS);
+        flags.push({
+          code: "ROTC_MOVED",
+          courses: [code],
+          strm: t.strm,
+          reason: away
+            ? `ROTC courses meet at BU, so the term abroad in ${termLabel(away.strm)} moves ${code} to ${termLabel(t.strm)}. A summer abroad keeps the sequence in its years.`
+            : `${code} comes in ${termLabel(t.strm)}, the next term it runs after your time away.`,
+        });
+      }
+    }
+  }
   // CGS core first, each in its term (the earliest open term of years 1 and 2 when its own term has passed)
   for (const k of core) {
     if (placedAt.has(k.code) || !chosen.has(k.code)) continue;
@@ -1846,6 +1895,7 @@ function planOnce(
 
   // a course that needs standing ("senior standing") has the credits for it by its term:
   // earlier terms with room take a free elective until it does
+  const topUpStanding = () => {
   for (const t of ugTerms())
     for (const it of t.items) {
       const tree = it.code ? coursePath(catalog.get(it.code)?.prerequisites) : null;
@@ -1865,6 +1915,8 @@ function planOnce(
         addPlaceholder(pick.u!, "Free elective", pick.n, `Brings your credits to the standing ${it.code} needs.`);
       }
     }
+  };
+  topUpStanding();
 
   // CGS students continue into their degree school with 63 units: the core terms with room take a free elective until they do
   if (cgsCal) {
@@ -1992,10 +2044,63 @@ function planOnce(
     for (let i = terms.length - 1; i >= 0; i--) if (terms[i].kind === "extra" && !terms[i].items.length) terms.splice(i, 1);
   }
 
+  // ROTC courses end in the terms they were given, whatever the passes after moved
+  for (const [code, home] of rotcHome) {
+    const at = placedAt.get(code);
+    if (at === home.strm) continue;
+    const item = at ? termOf(at)?.items.find((i) => i.code === code) : undefined;
+    if (at) removeFrom(code);
+    const pred = offering(code, home.strm);
+    putIn(home, code, item?.reason || describe(code, home, pred), pred.probability);
+  }
+
+  // a term past the target that is not the last one fills from the terms after it, so the extra terms
+  // before graduation stay full time (a fall-only course in the final spring moves to the fall before)
+  for (let guard = 0; guard < 40; guard++) {
+    const extras = ugTerms().filter((u) => u.strm > target && u.kind !== "summer" && u.items.length);
+    const light = extras.slice(0, -1).find((u) => creditsIn(u) < BU_RULES.fullTimeCredits);
+    if (!light) break;
+    const mover = extras
+      .filter((u) => u.strm > light.strm)
+      .reverse()
+      .flatMap((u) => u.items)
+      .find((i) =>
+        i.code
+          ? !i.locked && !lockedCodes.has(i.code) && !catalog.get(i.code)?.repeatable && !coreqOf(i.code).length && !coreqHolders(i.code).length &&
+            prereqOk(i.code, light.strm) && offering(i.code, light.strm).probability >= FAIR_CHANCE && hasRoom(light, [i.code])
+          : countIn(light) < light.maxCourses && creditsIn(light) + i.credits <= light.maxCredits,
+      );
+    if (!mover) break;
+    if (mover.code) {
+      const c = mover.code;
+      removeFrom(c);
+      const pred = offering(c, light.strm);
+      putIn(light, c, describe(c, light, pred), pred.probability);
+    } else {
+      const from = terms.find((u) => u.items.includes(mover))!;
+      from.items.splice(from.items.indexOf(mover), 1);
+      light.items.push(mover);
+    }
+  }
+  // and a course that rarely runs in its term past the target moves to an earlier one past the target it runs in
+  for (const u of ugTerms().filter((x) => x.strm > target && x.kind !== "summer"))
+    for (const i of [...u.items]) {
+      const c = i.code;
+      if (!c || i.locked || lockedCodes.has(c) || catalog.get(c)?.repeatable || (i.probability ?? 1) >= FAIR_CHANCE || coreqOf(c).length || coreqHolders(c).length) continue;
+      if (dependents(c).some((d) => placedAt.has(d) && placedAt.get(d)! <= u.strm)) continue;
+      const to = ugTerms().find((x) => x.strm > target && x.strm < u.strm && x.kind !== "summer" && offering(c, x.strm).probability >= FAIR_CHANCE && prereqOk(c, x.strm) && hasRoom(x, [c]));
+      if (!to) continue;
+      removeFrom(c);
+      const pred = offering(c, to.strm);
+      putIn(to, c, describe(c, to, pred), pred.probability);
+    }
+  for (let i = terms.length - 1; i >= 0; i--) if (terms[i].kind === "extra" && !terms[i].items.length) terms.splice(i, 1);
+
   const gradStrm = lastUsed();
   // keep fall/spring terms before graduation full-time
   for (const t of ugTerms()) {
-    if (!gradStrm || t.strm > gradStrm || t.strm > target || t.kind === "summer" || t.kind === "abroad") continue;
+    // past the target too, all but the last term
+    if (!gradStrm || t.strm > gradStrm || (t.strm > target && t.strm === gradStrm) || t.kind === "summer" || t.kind === "abroad") continue;
     while (creditsIn(t) < BU_RULES.fullTimeCredits && countIn(t) < t.maxCourses)
       addPlaceholder(t, "Free elective", cpc, `Keeps ${termLabel(t.strm)} full time.`);
   }
@@ -2038,6 +2143,9 @@ function planOnce(
         if (to) to.items.push({ ...item, reason: `Counts toward the ${BU_RULES.totalCredits} credits you need, in ${termLabel(to.strm)}, a term with room.` });
       }
   }
+
+  // the free electives that moved or left keep the standing a course needs
+  topUpStanding();
 
   // a course a later pass moved back inside the target no longer runs past it
   for (let i = flags.length - 1; i >= 0; i--) {

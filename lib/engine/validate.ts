@@ -221,7 +221,17 @@ export function validatePlan(input: ValidateInput): Issue[] {
     // a program abroad sets its own load (London Music: 20 credits)
     const abroadProg = t.kind === "abroad" ? input.abroadPrograms?.get(t.abroadProgramId ?? prefs.abroadTerms.find((a) => a.strm === t.strm)?.programId ?? "") : undefined;
     const ownLine = abroadProg ? Math.max(BU_RULES.overloadLine, abroadLoad(abroadProg)) : BU_RULES.overloadLine;
-    if (credits > ownLine)
+    // ROTC's courses meet on top of a full load
+    const rotc = t.items.reduce((s, i) => s + (i.code && /^OTP (MS|NS|AS) /.test(i.code) ? i.credits : 0), 0);
+    if (credits > ownLine && credits - rotc <= ownLine)
+      issues.push({
+        code: "TERM_OVERLOAD",
+        severity: "info",
+        courses: t.items.filter((i) => i.code && /^OTP /.test(i.code)).map((i) => i.code!),
+        strm: t.strm,
+        reason: `${t.label} has ${credits} credits with ROTC beside a full load. Check with your advisor how BU counts the credits past ${BU_RULES.overloadLine}.`,
+      });
+    else if (credits > ownLine)
       issues.push({
         code: "TERM_OVERLOAD",
         severity: prefs.load === "overload" ? "warning" : "error",
