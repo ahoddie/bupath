@@ -15,7 +15,8 @@ import { buildRequirements, honorsFor, setsForEntry, type BuiltRequirements, typ
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
-import { evalPrereq, nodeName, sameCourse } from "./rules";
+import { creditsOf, evalPrereq, nodeName, sameCourse } from "./rules";
+import { AP_COURSES } from "./advanced-credit";
 import { abroadEntries } from "./abroad";
 import { codesMatching } from "./catalog-index";
 import type { CourseRecord, OfferingPrediction, PatternFilter, Plan, Preferences, RuleNode, Strm, Student } from "./types";
@@ -256,9 +257,10 @@ export function runPlan(
 
 /** A change that brings graduation earlier, with the term it lands in. */
 export interface LateOption {
-  id: "summer" | "load4" | "overload" | "no-gap" | "summer-overload";
+  id: "summer" | "load4" | "overload" | "no-gap" | "summer-overload" | "use-ap" | "ap";
   label: string;
-  patch: { summer?: boolean; load?: Preferences["load"]; leaves?: Strm[] };
+  /** `ap`: AP credit to add, before BU, for courses the plan would otherwise take. */
+  patch: { summer?: boolean; load?: Preferences["load"]; leaves?: Strm[]; useAP?: boolean; ap?: { code: string; title: string; credits: number }[] };
   graduationStrm: Strm;
   onTime: boolean;
 }
@@ -277,6 +279,8 @@ function latePlan(plan: Plan): LatePlan | undefined {
   const extraTerms = plan.terms.filter((t) => t.strm > target && (t.kind === "regular" || t.kind === "extra") && t.items.length).length;
   return { targetStrm: target, graduationStrm: grad, extraTerms };
 }
+
+const AP_EXAM_COURSES = new Set(AP_COURSES);
 
 /** For a plan past its target: the setting changes that finish sooner, each planned through. */
 export function lateOptions(data: EngineData, req: StudentRequest): { late: LatePlan | null; options: LateOption[] } {
@@ -301,6 +305,44 @@ export function lateOptions(data: EngineData, req: StudentRequest): { late: Late
     const st: Student = { ...student, prefs: { ...p, ...(t.patch.summer !== undefined ? { summer: t.patch.summer } : {}), ...(t.patch.load !== undefined ? { load: t.patch.load } : {}) }, leaves: t.patch.leaves ?? student.leaves };
     const g = planFor(st).plan.graduationStrm;
     if (g && g < grad) options.push({ ...t, graduationStrm: g, onTime: g <= target });
+  }
+  // AP credit: the student's own, when the plan leaves it out, then exams BU's Advanced Credit Guide
+  // lists for courses the plan takes, the fewest that bring it in soonest
+  const withAP = (codes: string[]): Student => ({
+    ...student,
+    prefs: { ...p, useAP: true },
+    history: [...student.history, ...codes.map((code): CourseRecord => ({ code, source: "AP", status: "completed", credits: creditsOf(code, data.catalog) }))],
+  });
+  if (!p.useAP && student.history.some((r) => r.source === "AP" || r.source === "IB")) {
+    const g = planFor(withAP([])).plan.graduationStrm;
+    if (g && g < grad) options.push({ id: "use-ap", label: "Count my AP and IB credit", patch: { useAP: true }, graduationStrm: g, onTime: g <= target });
+  }
+  const had = new Set(student.history.map((r) => r.code));
+  const apCodes = [...new Set(plan.terms.flatMap((t) => t.items.map((i) => i.code)).filter((c): c is string => !!c && AP_EXAM_COURSES.has(c) && !had.has(c)))].slice(0, 6);
+  if (apCodes.length) {
+    const gradWith = (codes: string[]) => planFor(withAP(codes)).plan.graduationStrm;
+    const all = gradWith(apCodes);
+    if (all && all < grad) {
+      // one exam that does it alone, else drop each exam the date holds without
+      const single = apCodes.length > 1 ? apCodes.find((c) => { const g1 = gradWith([c]); return !!g1 && g1 <= all; }) : undefined;
+      let pick = single ? [single] : [...apCodes];
+      for (const c of [...apCodes].reverse()) {
+        if (pick.length === 1) break;
+        const rest = pick.filter((x) => x !== c);
+        const g2 = gradWith(rest);
+        if (g2 && g2 <= all) pick = rest;
+      }
+      pick.sort();
+      const g = all;
+      const names = pick.length === 1 ? pick[0] : `${pick.slice(0, -1).join(", ")} and ${pick[pick.length - 1]}`;
+      options.push({
+        id: "ap",
+        label: `Count AP credit for ${names}`,
+        patch: { useAP: true, ap: pick.map((code) => ({ code, title: data.catalog.get(code)?.title ?? code, credits: creditsOf(code, data.catalog) })) },
+        graduationStrm: g,
+        onTime: g <= target,
+      });
+    }
   }
   // a plan that neither summers nor a fifth course brings in on time may need both
   if (!options.some((o) => o.onTime) && (!p.summer || p.load !== "overload")) {

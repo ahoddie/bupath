@@ -574,6 +574,8 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
       ...(o.patch.summer !== undefined ? { summer: o.patch.summer } : {}),
       ...(o.patch.load !== undefined ? { load: o.patch.load } : {}),
       ...(o.patch.leaves ? { gap: { on: false, terms: [] } } : {}),
+      ...(o.patch.useAP ? { useAP: true } : {}),
+      ...(o.patch.ap?.length ? { history: [...setup.history, ...o.patch.ap.map((c): HistoryEntry => ({ id: newId(), code: c.code, title: c.title, credits: c.credits, source: "AP", status: "completed" }))] } : {}),
     };
     setSetup(next);
     void build(toStudent(next), true);

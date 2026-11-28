@@ -333,7 +333,7 @@ function isSimpleLeaf(n: RuleNode): boolean {
   return n.type === "course" || (n.type === "pattern" && (n.count ?? 1) === 1 && n.credits == null);
 }
 
-function compile(tree: RuleNode, cpc: number): Compiled {
+function compile(tree: RuleNode, cpc: number, listed: (code: string) => boolean = () => true): Compiled {
   const slots: Slot[] = [];
   const gates: Gate[] = [];
 
@@ -409,6 +409,13 @@ function compile(tree: RuleNode, cpc: number): Compiled {
         return mkSlot(node, path, leavesOf(node), ex, Math.ceil(node.credits / cpc), node.credits, sg, group, ov);
       case "one_of":
       case "n_of": {
+        const n0 = node.type === "one_of" ? 1 : node.n ?? active.length;
+        // a choice keeps to the courses BU lists: an option naming only courses missing from the course list
+        // (CAS MA 127 beside CAS MA 123 and MA 124) steps aside while enough listed options remain
+        const gone = (c: RuleNode): boolean =>
+          c.type === "course" ? !listed(c.course) : (c.type === "all_of" || c.type === "one_of") && c.children.length > 0 && c.children.every(gone);
+        const kept = active.filter(({ ch }) => !gone(ch));
+        if (kept.length < active.length && kept.length >= n0) active.splice(0, active.length, ...kept);
         const n = node.type === "one_of" ? 1 : node.n ?? active.length;
         // over simple leaves, n_of reads as "n courses from these" (gated max_from courses included)
         if (active.every(({ ch }) => isSimpleLeaf(ch)))
@@ -990,7 +997,11 @@ export function audit(input: AuditInput): AuditResult {
   const ugPool = undergradPool(input.pool, gradStart);
   const byKey = new Map(input.pool.map((c) => [c.key, c]));
 
-  const compiled = new Map(sets.map((s) => [s.id, compile(s.tree, cpc)]));
+  const have = new Set(input.pool.map((c) => c.code));
+  // a course BU lists for its campuses (one listed only by a program abroad does not count)
+  const onCampus = (code: string) => !!catalog.get(code) && !catalog.get(code)!.abroadOnly;
+  const listed = (code: string) => !catalog.size || onCampus(code) || have.has(code) || (!!renamedCode(code) && onCampus(renamedCode(code)!));
+  const compiled = new Map(sets.map((s) => [s.id, compile(s.tree, cpc, listed)]));
   const usedBy = new Map<string, string[]>();
   const results: SetAudit[] = [];
   const assignments: Assignment[] = [];

@@ -179,7 +179,8 @@ function supabaseReader(url: string, key: string) {
           headers: { ...headers, Range: `${from}-${from + page - 1}`, "Range-Unit": "items", ...(count ? { Prefer: "count=exact" } : {}) },
         });
         // a busy moment: wait a little longer each time, then ask again
-        if (res.status >= 500 && attempt < 4) {
+        // (a build's workers all read at once, so the waits run to about 25 seconds in all)
+        if (res.status >= 500 && attempt < 6) {
           await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
           continue;
         }

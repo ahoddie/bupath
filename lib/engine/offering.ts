@@ -16,6 +16,7 @@
  * 4. Calibration. An isotonic (pool-adjacent-violators) map fitted on a held-out
  *    year turns model probabilities into calibrated ones; the planner uses those.
  */
+import { renamedCode } from "./rules";
 import { academicYear, parseStrm, strmOf } from "./terms";
 import type {
   Calibration,
@@ -39,7 +40,7 @@ export interface OfferingParams {
 }
 
 /** Bump when the model changes, so cached offering tables are rebuilt. */
-export const OFFERING_MODEL_VERSION = 7;
+export const OFFERING_MODEL_VERSION = 8;
 
 export const DEFAULT_PARAMS: OfferingParams = { decay: 0.75, priorStrength: 1, notInBulletinFactor: 0.1 };
 
@@ -117,6 +118,14 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
   for (const [code, recs] of history.byCourse) {
     const s = new Set(recs.filter((r) => evidenceSet.has(r.strm) && r.sectionCount > 0).map((r) => r.strm));
     if (s.size) ranIn.set(code, s);
+  }
+  // a course under its school's former prefix (SED ED 412 before WED ED 412) shares one history
+  for (const code of [...ranIn.keys()]) {
+    const other = renamedCode(code);
+    if (!other) continue;
+    const both = new Set([...(ranIn.get(code) ?? []), ...(ranIn.get(other) ?? [])]);
+    ranIn.set(code, both);
+    ranIn.set(other, both);
   }
   const termsBySeason = new Map<Season, ObservedTerm[]>();
   for (const t of evidence) termsBySeason.set(t.season, [...(termsBySeason.get(t.season) ?? []), t]);

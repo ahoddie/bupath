@@ -57,10 +57,11 @@ export function courseFromRow(r: CourseRow): Course {
     credits: r.credits ?? r.credits_min ?? BU_RULES.creditsPerCourse,
     creditsMin: r.credits_min ?? null,
     creditsMax: r.credits_max ?? null,
-    prerequisites: withoutSelf(r.prerequisites ?? null, r.code),
+    // a course's own pre-lab (CH 204P for CH 204) runs in the same term: it counts as a corequisite
+    prerequisites: withoutCode(withoutSelf(r.prerequisites ?? null, r.code), r.code + "P"),
     prerequisitesParse: (r.prerequisites_parse as Course["prerequisitesParse"]) ?? "none",
     prerequisitesRaw: r.prerequisites_raw ?? null,
-    corequisites: withoutSelf(r.corequisites ?? null, r.code),
+    corequisites: withPreLab(withoutSelf(r.corequisites ?? null, r.code), r.prerequisites ?? null, r.code + "P"),
     crossListings: r.cross_listings ?? [],
     hubUnits: r.hub_units ?? [],
     attributes,
@@ -291,6 +292,28 @@ export function addAbroadCourses(catalog: Map<string, Course>, programs: Iterabl
 }
 
 /** A course listed as its own prerequisite is a parse of a note ("ED 410 section C1 open to…"), not a rule. */
+/** The tree without one named course. */
+function withoutCode(node: RuleNode | null, code: string): RuleNode | null {
+  if (!node) return null;
+  if (node.type === "course") return node.course === code ? null : node;
+  if (!("children" in node) || !Array.isArray(node.children)) return node;
+  const kids = node.children.map((c) => withoutCode(c, code)).filter((c): c is RuleNode => c !== null);
+  if (kids.length === node.children.length) return node;
+  if (!kids.length) return null;
+  if (node.type === "all_of" || node.type === "one_of") return kids.length === 1 ? kids[0] : { ...node, children: kids };
+  if (node.type === "n_of") return { ...node, n: Math.min(node.n ?? kids.length, kids.length), children: kids } as RuleNode;
+  return { ...node, children: kids } as RuleNode;
+}
+
+/** Corequisites, with the pre-lab added when the prerequisites name it. */
+function withPreLab(coreqs: RuleNode | null, prereqs: RuleNode | null, preLab: string): RuleNode | null {
+  const names = (n: RuleNode | null): boolean => !!n && (n.type === "course" ? n.course === preLab : "children" in n && Array.isArray(n.children) && n.children.some(names));
+  if (!names(prereqs)) return coreqs;
+  const lab: RuleNode = { type: "course", course: preLab };
+  if (!coreqs) return lab;
+  return { type: "all_of", children: [coreqs, lab] } as RuleNode;
+}
+
 function withoutSelf(node: RuleNode | null, code: string): RuleNode | null {
   if (!node) return null;
   // the course itself, under its code or its school's former one (SED ED 412 for WED ED 412)

@@ -188,15 +188,53 @@ function standingWanted(value: unknown): keyof typeof STANDING_RANK | null {
   return null;
 }
 
+/** BU's advanced and intensive general chemistry sequences cover the standard one. */
+const STRONGER: Record<string, string[]> = {
+  "CAS CH 101": ["CAS CH 109", "CAS CH 111"],
+  "CAS CH 102": ["CAS CH 110", "CAS CH 112"],
+};
+
+/** Whether `code` meets a prerequisite of `named` by being the stronger course (CH 109 for CH 101). */
+export const covers = (code: string, named: string): boolean => (STRONGER[named] ?? []).includes(code);
+
+/**
+ * The requisite without the courses BU's course list lacks (an old code, a course since dropped):
+ * "X or Y" with X gone asks for Y, and a requisite of gone courses only is met.
+ */
+const listedMemo = new WeakMap<object, WeakMap<object, RuleNode | null>>();
+export function listedOnly(node: RuleNode | null | undefined, catalog: Catalog): RuleNode | null {
+  if (!node) return null;
+  let memo = listedMemo.get(catalog);
+  if (!memo) listedMemo.set(catalog, (memo = new WeakMap()));
+  if (memo.has(node)) return memo.get(node)!;
+  const known = (code: string) => catalog.has(code) || (!!renamedCode(code) && catalog.has(renamedCode(code)!)) || code.startsWith("CGS ");
+  const go = (n: RuleNode): RuleNode | null => {
+    if (n.type === "course") return known(n.course) ? n : null;
+    if (!("children" in n) || !Array.isArray(n.children)) return n;
+    const kids = n.children.map(go).filter((c): c is RuleNode => c !== null);
+    if (kids.length === n.children.length) return n;
+    if (!kids.length) return null;
+    if (n.type === "all_of" || n.type === "one_of") return kids.length === 1 ? kids[0] : { ...n, children: kids };
+    if (n.type === "n_of") return { ...n, n: Math.min(n.n ?? kids.length, kids.length), children: kids } as RuleNode;
+    return { ...n, children: kids } as RuleNode;
+  };
+  // a catalog with no courses yet (a test, a first load) keeps every requisite
+  const out = catalog.size ? go(node) : node;
+  memo.set(node, out);
+  return out;
+}
+
 /** Evaluate a prerequisite or corequisite tree against a set of finished courses. */
 export function evalPrereq(node: RuleNode | null | undefined, ctx: PrereqContext): PrereqResult {
+  node = listedOnly(node, ctx.catalog);
   if (!node) return { met: true, assumed: [], missing: [] };
   const has = (code: string) => {
     if (ctx.done.has(code)) return true;
     // a CGS London section (CGS RH 104E) meets a requisite that names the Boston code
     if (code.startsWith("CGS ") && ctx.done.has(`${code}E`)) return true;
     for (const d of ctx.done) if (sameCourse(code, d, ctx.catalog)) return true;
-    return false;
+    // the advanced or intensive version of a course ("CH 102 or equivalent": CH 110 or CH 112)
+    return (STRONGER[code] ?? []).some((x) => ctx.done.has(x));
   };
   const go = (n: RuleNode): PrereqResult => {
     switch (n.type) {
@@ -314,7 +352,8 @@ export function coursesToMeet(
         return [];
     }
   };
-  return go(node);
+  const listed = listedOnly(node, ctx.catalog);
+  return listed ? go(listed) : [];
 }
 
 function uniq(xs: string[]): string[] {

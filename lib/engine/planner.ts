@@ -25,7 +25,7 @@ import { LANGUAGE_DEPTS } from "./timing";
 import { audit, buildPool, type AuditResult, type OpenSlot } from "./audit";
 import { coursesPerTerm } from "./capacity";
 import { CGS_CONTINUATION_UNITS, CGS_CORE_YEARS, cgsCalendar, cgsCore, cgsSummerCredits, cgsTermFor, degreeTarget, degreeTerms, isCgsSet, transferYears } from "./cgs";
-import { coursesNamed, coursesToMeet, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
+import { coursesNamed, coursesToMeet, covers, creditsOf, evalPrereq, parseCode, sameCourse } from "./rules";
 import { isSummer, nextTerm, parseStrm, termLabel } from "./terms";
 import {
   DEFAULT_MIX,
@@ -147,10 +147,23 @@ export function planDegree(input: PlannerInput): PlannerResult {
     for (const c of r.brokenAbroad) excluded.add(c);
     r = planOnce(input, excluded);
   }
+  // a Hub pick that runs past the target gives way to another Hub course, when that plan finishes sooner
+  const skipped = new Set<string>();
+  for (let i = 0; i < 2 && r.lateHubPicks.length; i++) {
+    for (const c of r.lateHubPicks) skipped.add(c);
+    const next = planOnce(input, excluded, skipped);
+    const errors = (x: typeof r) => x.plan.flags.filter((f) => f.code === "UNPLACED").length + x.audit.sets.reduce((n, a) => n + a.open.filter((o) => !o.unresolved && o.missingCourses > 0).length, 0);
+    if (!next.plan.graduationStrm || !r.plan.graduationStrm || next.plan.graduationStrm >= r.plan.graduationStrm || errors(next) > errors(r)) break;
+    r = next;
+  }
   return { plan: r.plan, audit: r.audit };
 }
 
-function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): PlannerResult & { brokenAbroad: string[] } {
+function planOnce(
+  input: PlannerInput,
+  excludedAbroad: ReadonlySet<string>,
+  skippedPicks: ReadonlySet<string> = new Set(),
+): PlannerResult & { brokenAbroad: string[]; lateHubPicks: string[] } {
   const { catalog, student } = input;
   const prefs = student.prefs;
   const threshold = input.options?.threshold ?? prefs.offeringThreshold ?? 0.5;
@@ -498,11 +511,15 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     const fromFilters = gradOk ? matching : lower.length >= Math.max(1, slot.missingCourses) * 2 ? lower : matching.filter((code) => catalog.get(code)!.level < 600);
     const fits = [...new Set([...named, ...fromFilters])].filter(
       (code) => slot.accepts(code) && (!isTaken(code) || catalog.get(code)?.repeatable) && !hasEquivalent(code) && !catalog.get(code)?.abroadOnly && !programOnly(code) &&
+        (slot.layer !== "hub" || !skippedPicks.has(code)) &&
         // a schedule variant ("CAS BI 315S", a summer section) stands in for its home course only when the list names it
         (named.includes(code) || baseOf(code) === code || !catalog.has(baseOf(code))) &&
         // a CGS core course (103, 104, 201, 202) runs in its own core term: only the student's own core takes one
         !(cgsCal && cgsTermFor(code, cgsCal) && !coreCodes.has(code)),
     );
+    // a course BU's course list lacks (an old code a program still lists) only when the listed ones run short
+    const listed = fits.filter((code) => catalog.has(code));
+    if (listed.length >= Math.max(1, slot.missingCourses)) fits.splice(0, fits.length, ...listed);
     // a Hub unit starts no new language: one the student already studies, or a course outside the languages
     // and takes no course the Bulletin times for its own majors ("a workshop for majors, sophomore year")
     const outsideLanguages = slot.layer === "hub" ? fits.filter((code) => named.includes(code) || ((!isLanguageCourse(code) || studiesLanguage(code)) && !majorsTimed(code))) : fits;
@@ -633,7 +650,10 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
             }
           // picks under a cap ("at most one from outside the department") stop once it is full
           const capUsed = new Map<string, number>();
-          for (const code of candidatesFor(slot, allOpen)) {
+          // and courses outside the cap come first, leaving its room to the requirements that need it
+          const cands = candidatesFor(slot, allOpen);
+          const ordered = [...cands.filter((c) => !slot.capFor(c)), ...cands.filter((c) => slot.capFor(c))];
+          for (const code of ordered) {
             if (needCourses <= 0 && needCredits <= 0) break;
             if (isTaken(code) || hasEquivalent(code)) continue;
             const cap = slot.capFor(code);
@@ -767,7 +787,7 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     const named = coursesNamed(pre);
     const hubs = hubPatterns(pre);
     // a prerequisite met by an equivalent pick (BI 218 for BI 203) still orders the chain
-    deps.set(code, codesChosen.filter((x) => x !== code && (named.has(x) || [...named].some((n) => sameAs(n, x)) || hubs.some((h) => catalog.get(x)?.hubUnits?.includes(h)))));
+    deps.set(code, codesChosen.filter((x) => x !== code && (named.has(x) || [...named].some((n) => sameAs(n, x) || covers(x, n)) || hubs.some((h) => catalog.get(x)?.hubUnits?.includes(h)))));
   }
   const dependents = (code: string) => codesChosen.filter((x) => deps.get(x)!.includes(code));
   const height = new Map<string, number>();
@@ -1900,6 +1920,78 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
       }
     }
   }
+  // a course past the target comes back inside it: in a term where its rules fit, a free elective gives
+  // way, or a course there moves to a free elective's seat in another term where its own rules fit
+  {
+    const isFree = (i: PlanItem) => !i.code && i.placeholder === "Free elective";
+    const okIn = (c: string, t: TermSlot) =>
+      // the department's lower-level-first order gives way here: graduating on time matters more
+      termAllows(t, c) && prereqOk(c, t.strm) && coreqOk(c, t) && timingOk(c, t, false) && offering(c, t.strm).probability >= threshold;
+    // a course taken more than once (lessons, ensembles) keeps each of its terms
+    const once = (c: string) => allTerms().reduce((n, u) => n + u.items.filter((i) => i.code === c).length, 0) === 1;
+    const loose = (c: string) => chosen.has(c) && !lockedCodes.has(c) && !coreCodes.has(c) && !chosen.get(c)!.graduate && !coreqOf(c).length && !coreqHolders(c).length && once(c);
+    // everything placed after a course still has what it needs
+    const followersOk = (c: string) => dependents(c).every((d) => !placedAt.has(d) || prereqOk(d, placedAt.get(d)!));
+    const inside = () => ugTerms().filter((t) => stretchable(t) && t.strm <= target);
+    const seat = (t: TermSlot, credits: number) => t.items.findIndex((i) => isFree(i) && i.credits >= credits);
+    for (let guard = 0; guard < 12; guard++) {
+      const late = ugTerms()
+        .filter((u) => u.strm > target && u.kind !== "summer")
+        .flatMap((u) => u.items.filter((i) => i.code && loose(i.code)).map((i) => i.code!));
+      let moved = false;
+      for (const x of late) {
+        const from = placedAt.get(x)!;
+        const xItem = termOf(from)!.items.find((i) => i.code === x)!;
+        removeFrom(x);
+        let done = false;
+        for (const t of inside()) {
+          if (!okIn(x, t)) continue;
+          // a free elective in the term gives way
+          const f = seat(t, xItem.credits);
+          if (f >= 0) {
+            t.items.splice(f, 1);
+            putIn(t, x, "", offering(x, t.strm).probability);
+            done = true;
+            break;
+          }
+          // or a course there moves to a free elective's seat elsewhere
+          for (const yi of t.items.filter((i) => i.code && loose(i.code) && i.credits >= xItem.credits)) {
+            const y = yi.code!;
+            removeFrom(y);
+            const v = inside().find((u) => u !== t && seat(u, yi.credits) >= 0 && okIn(y, u));
+            if (v && okIn(x, t)) {
+              v.items.splice(seat(v, yi.credits), 1);
+              putIn(v, y, "", offering(y, v.strm).probability);
+              putIn(t, x, "", offering(x, t.strm).probability);
+              if (followersOk(y) && followersOk(x)) {
+                Object.assign(v.items[v.items.length - 1], { for: yi.for, reason: describe(y, v, offering(y, v.strm)) });
+                done = true;
+                break;
+              }
+              removeFrom(x);
+              removeFrom(y);
+              addPlaceholder(v, "Free elective", yi.credits, `Counts toward the 128 credits you need, in ${termLabel(v.strm)}.`);
+            } else removeFrom(y);
+            t.items.push(yi);
+            placedAt.set(y, t.strm);
+          }
+          if (done) break;
+        }
+        if (done) {
+          const t = termOf(placedAt.get(x)!)!;
+          Object.assign(t.items[t.items.length - 1], { for: xItem.for, reason: describe(x, t, offering(x, t.strm)) });
+          moved = true;
+        } else {
+          termOf(from)!.items.push(xItem);
+          placedAt.set(x, from);
+        }
+      }
+      if (!moved) break;
+    }
+    // a term past the target left empty goes
+    for (let i = terms.length - 1; i >= 0; i--) if (terms[i].kind === "extra" && !terms[i].items.length) terms.splice(i, 1);
+  }
+
   const gradStrm = lastUsed();
   // keep fall/spring terms before graduation full-time
   for (const t of ugTerms()) {
@@ -1952,6 +2044,8 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
     const f = flags[i];
     if (f.code === "PAST_TARGET" && f.courses.length && f.courses.every((c) => { const at = placedAt.get(c); return !!at && at <= target; })) flags.splice(i, 1);
     // and one a later pass moved into its years keeps its timing after all
+    // and one that left its low-odds term for a likelier one
+    else if (f.code === "LOW_OFFERING_PROBABILITY" && f.courses.length && f.courses.every((c) => { const at = placedAt.get(c); return !!at && at !== f.strm && offering(c, at).probability >= threshold; })) flags.splice(i, 1);
     else if (f.code === "TIMING_RELAXED" && f.courses.length && f.courses.every((c) => { const at = placedAt.get(c); const t = at ? termOf(at) : undefined; return !!t && at !== f.strm && timingOk(c, t); })) flags.splice(i, 1);
   }
 
@@ -1993,7 +2087,12 @@ function planOnce(input: PlannerInput, excludedAbroad: ReadonlySet<string>): Pla
   const coreqBroken = (c: string, strm: Strm) =>
     !coreqMet(c, strm) || [...placedAt].some(([x, xs]) => xs < strm && coursesNamed(catalog.get(x)?.corequisites ?? null).has(c));
   const brokenAbroad = [...abroadFixed].filter(([c, strm]) => !prereqOk(c, strm) || coreqBroken(c, strm)).map(([c]) => c);
-  return { plan, audit: finalAudit, brokenAbroad };
+  // Hub picks past the target (a free choice another Hub course could take)
+  const hubIds = new Set(student.programs.filter((p) => p.layer === "hub").map((p) => p.id));
+  const lateHubPicks = plan.graduationStrm && plan.graduationStrm > target
+    ? outTerms.filter((t) => t.strm > target).flatMap((t) => t.items.filter((i) => i.code && !i.locked && i.for.length && i.for.every((f) => hubIds.has(f.setId))).map((i) => i.code!))
+    : [];
+  return { plan, audit: finalAudit, brokenAbroad, lateHubPicks };
 }
 
 function dedupeFlags(flags: PlanFlag[]): PlanFlag[] {
