@@ -185,24 +185,6 @@ export function requirementSetFromProgram(p: ProgramFile): RequirementSet | null
   };
 }
 
-/** A `requirement_sets` row with its root rule tree. */
-export interface RequirementSetRow {
-  id: string;
-  owner_type: "university" | "hub" | "school" | "program";
-  owner_id: string;
-  name: string;
-  source_url: string;
-  tree: RuleNode;
-  policies?: ProgramFile["policies"];
-  program_kind?: string;
-}
-
-export function requirementSetFromRow(r: RequirementSetRow): RequirementSet {
-  const layer: LayerKind =
-    r.owner_type === "university" ? "university" : r.owner_type === "hub" ? "hub" : r.owner_type === "school" ? "college" : layerForProgramKind(r.program_kind ?? "major");
-  return { id: r.id, layer, name: r.name, tree: r.tree, policies: policiesFrom(r.policies, r.source_url), sourceUrl: r.source_url };
-}
-
 /** An abroad program as in `data/catalog/abroad_programs.json`. */
 export interface AbroadRow {
   id: string;

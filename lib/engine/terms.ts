@@ -79,10 +79,6 @@ export function targetGraduationStrm(entry: Strm, years: number): Strm {
   return t;
 }
 
-export function compareStrm(a: Strm, b: Strm): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /**
  * The term a date falls in: January–April spring, May–June Summer 1,
  * July–August Summer 2, September–December fall.

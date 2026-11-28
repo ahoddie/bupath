@@ -383,12 +383,6 @@ export function mixFor(load: Load, homeSchool: string | undefined, table: MixTab
   return (homeSchool && table.bySchool[homeSchool]?.[n]) || table.default[n];
 }
 
-export function describeMix(m: TermMix): string {
-  const parts = [`${m.major} major`, `${m.requirement} college/HUB`];
-  if (m.flexible) parts.push(`${m.flexible} elective or minor`);
-  return parts.join(", ");
-}
-
 /** Distance from the mix: sum of shortfalls and overshoots across categories. */
 export function mixDistance(counts: Record<MixCategory, number>, m: TermMix): number {
   return Math.abs(counts.major - m.major) + Math.abs(counts.requirement - m.requirement) + Math.abs(counts.flexible - m.flexible);

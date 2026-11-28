@@ -49,13 +49,6 @@ export function useHydrated(): boolean {
   return useSyncExternalStore(subscribe, () => true, () => false);
 }
 
-export function usePlan(): PlanState {
-  return useApp().plan as PlanState;
-}
-export function useSetup(): Setup {
-  return useApp().setup as Setup;
-}
-export const getApp = () => load();
 
 /** Clears the plan, setup and transcript from this browser. */
 export function startOver() {

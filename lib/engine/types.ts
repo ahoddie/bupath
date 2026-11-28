@@ -150,7 +150,6 @@ export type RuleNode =
   | MaxFromNode
   | ConditionNode;
 
-export type RuleNodeType = RuleNode["type"];
 
 // ---------------------------------------------------------------- courses
 

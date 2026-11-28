@@ -490,8 +490,3 @@ export function engineData(o: LoadOptions = {}): Promise<EngineData> {
 export function setEngineData(data: EngineData) {
   (globalThis as Holder)[KEY] = Promise.resolve(data);
 }
-
-/** Drop the cached data so the next call reloads it (after a new scrape). */
-export function resetEngineData() {
-  delete (globalThis as Holder)[KEY];
-}
