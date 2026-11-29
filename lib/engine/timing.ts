@@ -49,6 +49,19 @@ export function finalYear(student: Student): number {
   return studentYear(student, degreeTarget(student));
 }
 
+/**
+ * Whether a final-year course may sit in this term: a course in two parts that runs part 1 in the spring and
+ * part 2 in the fall (Capstone Project 1 and 2) takes part 1 in the spring before the final year.
+ */
+export function finalYearOk(code: string, strm: Strm, year: number, lastYear: number, catalog: Catalog): boolean {
+  if (year >= lastYear) return true;
+  if (year !== lastYear - 1 || parseStrm(strm).season !== "spring") return false;
+  const p = parseCode(code);
+  const stem = (c: string) => (catalog.get(c)?.title ?? "").replace(/\s+(\d+|[IVX]+)$/i, "").trim().toLowerCase();
+  const next = p ? `${p.school} ${p.dept} ${p.numeric + 1}` : "";
+  return !!p && catalog.has(next) && !!stem(code) && stem(code) === stem(next) && catalog.get(code)?.title !== catalog.get(next)?.title;
+}
+
 /** The first fall of the degree (the entry term if it is a fall). */
 export function firstFall(entry: Strm): Strm {
   let t = entry;
@@ -82,6 +95,8 @@ export interface TimingMatch {
   titlePattern?: string;
   /** Titles that keep a course out of the rule, e.g. culture courses taught "in English translation". */
   exceptTitle?: string;
+  /** School prefix every match keeps to, e.g. WED. */
+  school?: string;
 }
 
 export interface TimingRule {
@@ -149,6 +164,25 @@ export const DEFAULT_TIMING: TimingRule[] = [
     issueCode: "CAPSTONE_BEFORE_FINAL_YEAR",
     severity: "warning",
     text: "capstone, thesis or senior seminar in the final year",
+  },
+  // Wheelock: student teaching (a licensure practicum for a grade band, "5-12") in the final year;
+  // field practica and pre-practica from junior year, once students choose a specialization
+  {
+    id: "student-teaching",
+    kind: "final_year",
+    match: { titlePattern: "\\bstudent[- ]teaching\\b|\\bpracticum\\b.*\\b(pre-?k|pk|k|\\d{1,2})\\s*[-\u2013']\\s*\\d{1,2}\\b", exceptTitle: "\\bpre-?practicum\\b", school: "WED" },
+    issueCode: "BULLETIN_TIMING",
+    severity: "warning",
+    text: "student-teaching practicum in the final year",
+  },
+  {
+    id: "pre-practicum",
+    kind: "year_window",
+    match: { titlePattern: "\\b(pre-?)?practicum\\b", exceptTitle: "\\bpeer leadership\\b", school: "WED" },
+    minYear: 3,
+    issueCode: "BULLETIN_TIMING",
+    severity: "warning",
+    text: "practica from year 3",
   },
   // Kilachand: first-year seminars and studio in year 1, Global Challenges in year 2 or 3, People in Process in the final year
   {
@@ -219,6 +253,7 @@ export const LEVEL_ORDER_RULE = {
 export function ruleMatches(rule: TimingRule, code: string, catalog: Catalog): boolean {
   const m = rule.match;
   if (m.exceptTitle && new RegExp(m.exceptTitle, "i").test(catalog.get(code)?.title ?? "")) return false;
+  if (m.school && !code.startsWith(`${m.school} `)) return false;
   if (m.codes?.includes(code)) return true;
   if (m.filter && matchesFilter(code, m.filter, catalog)) return true;
   if (m.titlePattern) {
@@ -242,11 +277,26 @@ const YEAR_WORDS: [RegExp, number][] = [
 ];
 const TIMING_CUE = /\b(typically|usually|normally|ordinarily|generally|recommended|should be|is taken|are taken|taken in|completed in|during)\b/i;
 
+/** The first sentence that says when something is taken, with its year. */
+function timingSentence(text: string | null | undefined): { year: number; sentence: string } | null {
+  if (!text) return null;
+  for (const sentence of text.split(/(?<=[.;:!?])\s+|\n+/)) {
+    if (!TIMING_CUE.test(sentence)) continue;
+    for (const [rx, y] of YEAR_WORDS) if (rx.test(sentence)) return { year: y, sentence };
+  }
+  return null;
+}
+
 /** "Normally taken in the senior year." -> 4; null when the text states no year. */
 export function yearFromText(text: string | null | undefined): number | null {
-  if (!text || !TIMING_CUE.test(text)) return null;
-  for (const [rx, y] of YEAR_WORDS) if (rx.test(text)) return y;
-  return null;
+  return timingSentence(text)?.year ?? null;
+}
+
+/** The leaves a timing sentence is about: the ones it names ("ME 506" or "WED ME 506"), else all of them. */
+function leavesNamed(sentence: string, leaves: string[]): string[] {
+  const named = [...sentence.matchAll(/\b(?:[A-Z]{3} )?([A-Z]{2}) ?(\d{3}[A-Z]?)\b/g)].map((m) => `${m[1]} ${m[2]}`);
+  if (!named.length) return leaves;
+  return leaves.filter((c) => named.some((n) => c.endsWith(` ${n}`)));
 }
 
 function leafCodes(node: RuleNode, out: string[] = []): string[] {
@@ -306,8 +356,8 @@ export function timingFromBulletin(sets: RequirementSet[], catalog: Catalog): Ti
         }
       }
       for (const t of [n.note, n.label]) {
-        const y = yearFromText(t);
-        if (y) add([...new Set(leafCodes(n))].sort(), y, set.sourceUrl ?? set.id, t!);
+        const hit = timingSentence(t);
+        if (hit) add(leavesNamed(hit.sentence, [...new Set(leafCodes(n))].sort()), hit.year, set.sourceUrl ?? set.id, hit.sentence);
       }
       if ("children" in n && Array.isArray(n.children)) n.children.forEach(walk);
     };

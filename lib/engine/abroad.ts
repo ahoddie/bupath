@@ -66,6 +66,14 @@ export interface AbroadChoiceInput {
   usable: (code: string) => boolean;
   /** Courses the student still has to add before it (its prerequisite chain); 0 when its prerequisites are met. */
   gap: (code: string) => number;
+  /** The courses `gap` counts and the terms they take one after another, or null when a prerequisite has no route. */
+  chain?: (code: string) => { courses: string[]; terms: number } | null;
+  /** Fall and spring terms at BU before this one. */
+  termsBefore?: number;
+  /** The term's season: a list the program runs in one season only ("Spring Only Courses") stays out of the others. */
+  season?: string;
+  /** Whether a course taken here leaves its program's courses after it more terms than remain: an elective pick passes it by. */
+  delays?: (code: string) => boolean;
   /** Departments the student's own programs name ("CAS EC"). */
   interest: (code: string) => boolean;
   /** Codes taken or planned before this term (history, courses already chosen). */
@@ -78,6 +86,12 @@ export interface AbroadChoiceInput {
 const LANGUAGE_DEPT: Record<string, string> = {
   arabic: "LY", chinese: "LC", mandarin: "LC", french: "LF", german: "LG", hebrew: "LH", hindi: "LN", italian: "LI",
   japanese: "LJ", korean: "LK", persian: "LZ", portuguese: "LP", russian: "LR", spanish: "LS", turkish: "LT",
+};
+
+/** The language a department teaches ("LI" → "Italian"). */
+const languageName = (dept: string) => {
+  const name = Object.entries(LANGUAGE_DEPT).find(([, d]) => d === dept)?.[0];
+  return name ? name[0].toUpperCase() + name.slice(1) : "language";
 };
 
 /** Most prerequisite courses a requirement pick may bring along, to be taken at BU before the term abroad. */
@@ -98,7 +112,8 @@ export function chooseAbroadCourses(inp: AbroadChoiceInput): { picks: AbroadPick
   const picks: AbroadPick[] = [];
   let left = inp.load;
   const creditsOf = (code: string, e: AbroadCourse) => catalog.get(code)?.credits ?? e.credits ?? BU_RULES.creditsPerCourse;
-  const entries = abroadEntries(program, catalog);
+  const only = (e: AbroadCourse) => /\b(fall|spring|summer)\s+only\b/i.exec(e.group ?? "")?.[1].toLowerCase();
+  const entries = abroadEntries(program, catalog).filter((e) => !inp.season || !only(e) || inp.season.startsWith(only(e)!));
   const used = new Set<AbroadCourse>();
   const pickedCodes = new Set<string>();
   const codesOf = (e: AbroadCourse) => e.codes.filter((c) => catalog.has(c) && !pickedCodes.has(c) && inp.usable(c));
@@ -137,27 +152,78 @@ export function chooseAbroadCourses(inp: AbroadChoiceInput): { picks: AbroadPick
     return !dept || (levelBefore.get(dept) ?? 0) >= 200;
   };
 
+  // whether a major or minor open requirement counts this language course or a higher one in its language
+  const majorCountsFrom = (code: string, open: OpenSlot[]) => {
+    const pc = parseCode(code);
+    if (!pc) return false;
+    const mine = open.filter((o) => (o.layer === "major" || o.layer === "minor") && !o.unresolved && (o.missingCourses > 0 || o.missingCredits > 0));
+    for (const c of catalog.values()) {
+      if (c.dept !== pc.dept || c.schoolPrefix !== pc.school) continue;
+      const n = parseCode(c.code)?.numeric ?? 0;
+      if (n >= pc.numeric && mine.some((o) => o.accepts(c.code))) return true;
+    }
+    return false;
+  };
+
+  // a course whose prerequisite chain the student's own degree asks for anyway, and that fits in the terms at BU before
+  // this one (MA 123, MA 124 and MA 225 before Differential Equations in a sophomore spring; LI 111 to LI 211 before LI 212)
+  // A language counts only when the major or minor asks for it: any language meets a college's language requirement.
+  const ahead = (code: string, open: OpenSlot[]) => {
+    if (inp.gap(code) === 0 || !inp.chain) return false;
+    const chain = inp.chain(code);
+    if (!chain || chain.terms > (inp.termsBefore ?? 0)) return false;
+    const own = (o: OpenSlot) => o.layer === "major" || o.layer === "minor" || (o.layer === "college" && !isLanguage(code));
+    // the lower levels of a language the major or minor counts at this level or above come along anyway
+    // (LC 111 to LC 212 before LC 311, where the Chinese major counts from the third year; LI 111 to LI 211
+    // before LI 212, where the Italian & Linguistics major counts from LI 303)
+    const dept = parseCode(code)?.dept;
+    const majorLanguage = isLanguage(code) && majorCountsFrom(code, open);
+    return chain.courses.every((x) => slotsFor(x, open).some(own) || (majorLanguage && parseCode(x)?.dept === dept));
+  };
+
   // 1. the program's required courses
   const groups = new Map<string, AbroadCourse[]>();
-  for (const e of entries) if (e.required) groups.set(e.group ?? "", [...(groups.get(e.group ?? "") ?? []), e]);
+  // a required language course stands for one course in that language at the student's level: the program's
+  // other courses in it ("Language Courses") join its group
+  const langOf = (e: AbroadCourse) => (isLanguage(e.code) ? parseCode(e.code)!.dept : null);
+  const requiredLangs = new Set(entries.filter((e) => e.required).map(langOf).filter((d): d is string => !!d));
+  // a required course keeps its own list when that list holds other subjects too (Madrid's "Other Required
+  // Courses": Cultures of Spain beside Differential Equations and Electric Circuits)
+  const mixedGroup = (e: AbroadCourse) => entries.some((x) => x.group === e.group && langOf(x) !== langOf(e));
+  for (const e of entries) {
+    const lang = langOf(e);
+    const joins = !!lang && requiredLangs.has(lang) && (/language/i.test(e.group ?? "") || (e.required && !mixedGroup(e)));
+    if (!e.required && !joins) continue;
+    const key = joins ? `language: ${lang}` : (e.group ?? "");
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
   for (const [group, list] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
     const one = /\bone\b|language/i.test(group) || (list.length > 1 && list.every((e) => isLanguage(e.code)) && new Set(list.map((e) => e.code.slice(0, 6))).size === 1);
     if (one) {
       const open = inp.open();
       const opts = list
-        .flatMap((e) => codesOf(e).filter((c) => fits(c, e) && inp.gap(c) === 0).map((code) => ({ e, code })))
+        .flatMap((e) => codesOf(e).filter((c) => fits(c, e) && (inp.gap(c) === 0 || ahead(c, open))).map((code) => ({ e, code })))
         .map((o) => {
           const tree = catalog.get(o.code)?.prerequisites;
-          return { ...o, slots: slotsFor(o.code, open), continues: !!tree, n: parseCode(o.code)?.numeric ?? 0 };
+          return { ...o, slots: slotsFor(o.code, open), continues: !!tree, n: parseCode(o.code)?.numeric ?? 0, depth: inp.gap(o.code) };
         });
-      // a requirement it fills, then the next course in a sequence already started, then the first level
-      opts.sort((a, b) => gainOf(b.slots) - gainOf(a.slots) || Number(b.continues) - Number(a.continues) || a.n - b.n || a.code.localeCompare(b.code));
+      // the furthest level the major or minor leads to, then a requirement it fills, then the next course in a
+      // sequence already started, then the first level
+      opts.sort((a, b) => b.depth - a.depth || gainOf(b.slots) - gainOf(a.slots) || Number(b.continues) - Number(a.continues) || a.n - b.n || a.code.localeCompare(b.code));
       const best = opts[0];
-      if (best) take(best.e, best.code, best.slots, `${name} asks for one course from its ${group ? group.replace(/[:\s]+$/, "").toLowerCase() : "required"} list.`, true);
+      const what = group.startsWith("language: ") ? `one ${languageName(group.slice(10))} course at your level` : `one course from its ${group ? group.replace(/[:\s]+$/, "").toLowerCase() : "required"} list`;
+      if (best) take(best.e, best.code, best.slots, `${name} asks for ${what}.`, true);
       continue;
     }
+    // a course the program requires comes along whenever its prerequisites fit in the terms at BU before
+    // (Electric Circuits in Madrid for a biomedical engineer, who adds EK 131 and EK 210 first)
+    const before = (c: string) => {
+      const ch = inp.chain?.(c);
+      return !!ch && ch.terms <= (inp.termsBefore ?? 0);
+    };
     for (const e of list) {
-      const code = codesOf(e).filter((c) => fits(c, e) && inp.gap(c) <= MAX_GAP).sort((a, b) => inp.gap(a) - inp.gap(b) || a.localeCompare(b))[0];
+      const open = inp.open();
+      const code = codesOf(e).filter((c) => fits(c, e) && (inp.gap(c) <= MAX_GAP || ahead(c, open) || before(c))).sort((a, b) => inp.gap(a) - inp.gap(b) || a.localeCompare(b))[0];
       if (code) take(e, code, slotsFor(code, inp.open()), `${name} requires this course.`, true);
     }
   }
@@ -169,8 +235,9 @@ export function chooseAbroadCourses(inp: AbroadChoiceInput): { picks: AbroadPick
     for (const e of entries) {
       if (used.has(e)) continue;
       for (const code of codesOf(e)) {
-        if (!fits(code, e) || !langOk(code, e)) continue;
-        const gap = inp.gap(code);
+        if (!fits(code, e) || !langOk(code, e) || inp.delays?.(code)) continue;
+        // a chain the student's own degree takes before this term anyway costs nothing (ME 304 in a sophomore spring)
+        const gap = ahead(code, open) ? 0 : inp.gap(code);
         if (gap > MAX_GAP) continue;
         const slots = slotsFor(code, open);
         const gain = gainOf(slots);
@@ -188,7 +255,7 @@ export function chooseAbroadCourses(inp: AbroadChoiceInput): { picks: AbroadPick
   const electives = entries
     .filter((e) => !used.has(e))
     .flatMap((e) => {
-      const code = codesOf(e).find((c) => inp.gap(c) === 0 && creditsOf(c, e) > 0 && langOk(c, e));
+      const code = codesOf(e).find((c) => inp.gap(c) === 0 && creditsOf(c, e) > 0 && langOk(c, e) && !inp.delays?.(c));
       return code ? [{ e, code }] : [];
     })
     .sort(

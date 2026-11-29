@@ -174,6 +174,8 @@ export interface OpenSlot {
   group?: string;
   missingCourses: number;
   missingCredits: number;
+  /** Counted in credits ("6 units"), not courses. */
+  byCredits?: boolean;
   unresolved: boolean;
   /** BU's own wording for the requirement and the page it comes from, when the rule carries them. */
   note?: string;
@@ -249,6 +251,18 @@ export interface AuditOptions {
   defaultShareCap?: number;
   /** Most alternatives evaluated per set before choices are pruned (default 256). */
   maxAlternatives?: number;
+  /**
+   * How unlikely a course is to run, 0 (it runs, in many sections) to 1 (it rarely does): between equal options still
+   * open, one whose courses run comes first (General Chemistry with CH 109 and CH 110 over CH 111 and CH 112, which
+   * have not run lately; a language requirement in Spanish over Wolof).
+   */
+  openCost?: (code: string) => number;
+  /**
+   * Whether a course is one BU has retired. By default, a course missing from the newest course list that the
+   * student has not taken; the planner also keeps one BU still runs at a fair chance (OTP MS 501, which the
+   * 2026-27 list leaves out).
+   */
+  retired?: (code: string) => boolean;
   totalCredits?: number;
   creditsPerCourse?: number;
 }
@@ -333,7 +347,7 @@ function isSimpleLeaf(n: RuleNode): boolean {
   return n.type === "course" || (n.type === "pattern" && (n.count ?? 1) === 1 && n.credits == null);
 }
 
-function compile(tree: RuleNode, cpc: number, listed: (code: string) => boolean = () => true): Compiled {
+function compile(tree: RuleNode, cpc: number, listed: (code: string) => boolean = () => true, current: (code: string) => boolean = listed): Compiled {
   const slots: Slot[] = [];
   const gates: Gate[] = [];
 
@@ -348,7 +362,10 @@ function compile(tree: RuleNode, cpc: number, listed: (code: string) => boolean 
     group?: string,
     inOverlap = false,
   ): Tpl => {
-    const resolved = leaves.filter((l) => l.kind === "course" || !isUnresolvedFilter(l.filter));
+    // a requirement naming only courses BU's course list leaves out (CAS LI 350 or 351) is one to confirm
+    // with an advisor, in BU's own words, rather than a course the plan cannot register for
+    const unlisted = leaves.length > 0 && leaves.every((l) => l.kind === "course" && !listed(l.code));
+    const resolved = unlisted ? [] : leaves.filter((l) => l.kind === "course" || !isUnresolvedFilter(l.filter));
     const single = node.type === "course";
     const slot: Slot = {
       id: slots.length,
@@ -411,15 +428,41 @@ function compile(tree: RuleNode, cpc: number, listed: (code: string) => boolean 
       case "n_of": {
         const n0 = node.type === "one_of" ? 1 : node.n ?? active.length;
         // a choice keeps to the courses BU lists: an option naming only courses missing from the course list
-        // (CAS MA 127 beside CAS MA 123 and MA 124) steps aside while enough listed options remain
+        // (CAS MA 127 beside CAS MA 123 and MA 124), or a sequence with a course the newest course list drops
+        // (CH 109 with CH 112, beside CH 109 with CH 110), steps aside while enough listed options remain
         const gone = (c: RuleNode): boolean =>
           c.type === "course" ? !listed(c.course) : (c.type === "all_of" || c.type === "one_of") && c.children.length > 0 && c.children.every(gone);
-        const kept = active.filter(({ ch }) => !gone(ch));
-        if (kept.length < active.length && kept.length >= n0) active.splice(0, active.length, ...kept);
+        const stale = (c: RuleNode): boolean =>
+          c.type === "course"
+            ? !current(c.course)
+            : c.type === "all_of"
+              ? c.children.some(stale)
+              : c.type === "one_of" && c.children.length > 0 && c.children.every(stale);
+        for (const out of [gone, stale]) {
+          const kept = active.filter(({ ch }) => !out(ch));
+          if (kept.length < active.length && kept.length >= n0) active.splice(0, active.length, ...kept);
+        }
         const n = node.type === "one_of" ? 1 : node.n ?? active.length;
         // over simple leaves, n_of reads as "n courses from these" (gated max_from courses included)
         if (active.every(({ ch }) => isSimpleLeaf(ch)))
           return mkSlot(node, path, active.flatMap(({ ch }) => leavesOf(ch)), ex, n, null, sg, group, ov);
+        // and an option that is itself a choice of single courses ("CAS LC 212 or CAS LC 216") counts one of them:
+        // the list stays one slot, so the plan picks the courses likeliest to run rather than the first ones listed
+        const pairs = active.filter(({ ch }) => ch.type === "one_of" && ch.children.length > 1 && ch.children.every((x) => x.type === "course"));
+        // (only where the single courses alone can fill the count: "two from different groups" stays a choice)
+        const singles = active.filter(({ ch }) => isSimpleLeaf(ch)).length;
+        // one course from a list whose options are single courses or cross-listed groups of them ("CAS EN 495, CAS
+        // HI 434, or CAS LI 459/JS 369/XL 459") is one slot over all of them, so the likeliest course to run fills it
+        if (node.type === "one_of" && pairs.length && active.every(({ ch }) => isSimpleLeaf(ch) || pairs.some((x) => x.ch === ch)))
+          return mkSlot(node, path, active.flatMap(({ ch }) => leavesOf(ch)), ex, 1, null, sg, group, ov);
+        if (node.type === "n_of" && pairs.length && singles >= n && active.every(({ ch }) => isSimpleLeaf(ch) || pairs.some((x) => x.ch === ch))) {
+          const pairGates = pairs.map(({ ch, i }) => {
+            const g: Gate = { id: `${path}.${i}`, path: `${path}.${i}`, label: nodeName(ch), maxCourses: 1, leaves: leavesOf(ch) };
+            gates.push(g);
+            return g;
+          });
+          return mkSlot(node, path, active.flatMap(({ ch }) => leavesOf(ch)), ex, n, null, [...sg, ...pairGates], group, ov);
+        }
         const need = Math.min(n, active.length);
         return {
           kind: "choice",
@@ -487,14 +530,22 @@ function combinations(n: number, k: number): number[][] {
   return out;
 }
 
+/**
+ * Every way to take one alternative from each list, up to `limit`. Past the limit each later option still joins the
+ * first way so far, so every option of every part stays in reach (General Chemistry's CH 109 with CH 110 beside the
+ * many ways to take the labs before it).
+ */
 function product(lists: Alternative[][], limit: number): Alternative[] {
   let acc: Alternative[] = [{ slots: [], chosen: new Map() }];
   for (const l of lists) {
+    if (!l.length) return [];
     const next: Alternative[] = [];
-    for (const a of acc)
-      for (const b of l) {
+    for (let j = 0; j < l.length; j++)
+      for (let i = 0; i < acc.length; i++) {
+        if (i > 0 && next.length >= limit) break;
+        const a = acc[i];
+        const b = l[j];
         next.push({ slots: [...a.slots, ...b.slots], chosen: new Map([...a.chosen, ...b.chosen]) });
-        if (next.length > limit) return next;
       }
     acc = next;
   }
@@ -509,8 +560,7 @@ function expand(t: Tpl, limit: number, prune: (t: Tpl & { kind: "choice" }) => n
     case "info":
       return [{ slots: [], chosen: new Map() }];
     case "all": {
-      const res = product(t.children.map((c) => expand(c, limit, prune)), limit);
-      return res.length > limit ? res.slice(0, limit) : res;
+      return product(t.children.map((c) => expand(c, limit, prune)), limit);
     }
     case "choice": {
       // never list more combinations than the limit: past it, keep the best branches
@@ -556,6 +606,7 @@ interface SolveContext {
   penalty: Map<string, number>;
   reuse: boolean;
   setId?: string;
+  openCost?: (code: string) => number;
 }
 
 /** A leaf list's named courses as sets, built once per list: a long elective list is checked by lookup, not by scanning. */
@@ -610,6 +661,27 @@ function slotMissing(slot: Slot, fill: SlotFill, cpc: number, catalog: Catalog):
   const courses = Math.max(0, slot.units - fill.keys.length);
   const per = slot.single ? creditsOf((slot.node as { course: string }).course, catalog) : cpc;
   return { credits: courses * per, courses };
+}
+
+const openMemo = new WeakMap<Catalog, Map<string, number>>();
+/** The share of a slot's regular courses (not schedule variants like EC 201S) that wait on a prerequisite. */
+function prereqShare(leaves: Leaf[], catalog: Catalog): number {
+  if (!leaves.some((l) => l.kind === "pattern")) return 0;
+  let memo = openMemo.get(catalog);
+  if (!memo) openMemo.set(catalog, (memo = new Map()));
+  const key = JSON.stringify(leaves);
+  const hit = memo.get(key);
+  if (hit !== undefined) return hit;
+  let n = 0;
+  let gated = 0;
+  for (const c of catalog.values()) {
+    if (!/\d$/.test(c.code) || !leafMatch(c.code, leaves, catalog)) continue;
+    n += 1;
+    if (c.prerequisites) gated += 1;
+  }
+  const share = n ? gated / n : 0;
+  memo.set(key, share);
+  return share;
 }
 
 function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
@@ -758,6 +830,17 @@ function solveAlternative(alt: Alternative, ctx: SolveContext): SetSolution {
   for (const s of alt.slots) {
     const m = slotMissing(s, fills.get(s.id)!, cpc, catalog);
     if (m.courses > 0 && s.leaves.length > 0 && s.leaves.every((l) => l.kind === "course" && inPool.has(l.code))) stuck += 50;
+    // and between equal options still open, one whose courses mostly start without a prerequisite
+    // (12 units in English over 12 in economics, which waits on EC 101 and 102)
+    if (m.courses > 0) stuck += 0.01 * m.courses * prereqShare(s.leaves, catalog);
+    // and one whose courses run, judged by the slot's likeliest course
+    // for as many of its courses as it needs (four Latin courses past the 100 level, where only three run often);
+    // a slot naming no course, such as an exam score, sits between: a course that runs well comes first
+    if (m.courses > 0 && ctx.openCost) {
+      const costs = s.leaves.flatMap((l) => (l.kind === "course" ? [ctx.openCost!(l.code)] : [])).sort((x, y) => x - y);
+      const k = Math.min(costs.length, Math.max(1, s.units));
+      stuck += 0.1 * m.courses * (k ? costs.slice(0, k).reduce((t, x) => t + x, 0) / k : 0.3);
+    }
     if ((s.unresolved && m.courses > 0) || (m.courses > 0 && s.hasUnresolvedOption)) {
       unresolvedCredits += m.credits;
     } else {
@@ -985,6 +1068,15 @@ function sharedCreditsCap(set: RequirementSet, cpc: number): number | null {
   return p.value.unit === "course" ? max : Math.floor(max / cpc);
 }
 
+const newestMemo = new WeakMap<object, string | null>();
+function newestYear(catalog: AuditInput["catalog"]): string | null {
+  if (newestMemo.has(catalog)) return newestMemo.get(catalog)!;
+  let best: string | null = null;
+  for (const c of catalog.values()) for (const y of c.catalogYears ?? []) if (!best || y > best) best = y;
+  newestMemo.set(catalog, best);
+  return best;
+}
+
 export function audit(input: AuditInput): AuditResult {
   const { catalog, sets } = input;
   const o = input.options ?? {};
@@ -1001,7 +1093,16 @@ export function audit(input: AuditInput): AuditResult {
   // a course BU lists for its campuses (one listed only by a program abroad does not count)
   const onCampus = (code: string) => !!catalog.get(code) && !catalog.get(code)!.abroadOnly;
   const listed = (code: string) => !catalog.size || onCampus(code) || have.has(code) || (!!renamedCode(code) && onCampus(renamedCode(code)!));
-  const compiled = new Map(sets.map((s) => [s.id, compile(s.tree, cpc, listed)]));
+  // a course the newest course list drops (CAS CH 112 after 2025-26) is retired unless the student has it
+  const newest = newestYear(catalog);
+  const current = (code: string) => {
+    if (!listed(code)) return false;
+    if (have.has(code)) return true;
+    if (o.retired) return !o.retired(code);
+    const ys = catalog.get(code)?.catalogYears ?? [];
+    return !newest || !ys.length || ys.includes(newest);
+  };
+  const compiled = new Map(sets.map((s) => [s.id, compile(s.tree, cpc, listed, current)]));
   const usedBy = new Map<string, string[]>();
   const results: SetAudit[] = [];
   const assignments: Assignment[] = [];
@@ -1048,7 +1149,7 @@ export function audit(input: AuditInput): AuditResult {
         for (const c of pool) if (!c.strm || c.strm < gradStart) sourceGates.set(c.key, { id: "shared_credits", cap });
     }
     const comp = compiled.get(set.id)!;
-    const sol = solveSet(comp, { catalog, cpc, pool, sourceGates, penalty, reuse: set.reuseWithinSet ?? set.layer === "hub", setId: set.id }, limit);
+    const sol = solveSet(comp, { catalog, cpc, pool, sourceGates, penalty, reuse: set.reuseWithinSet ?? set.layer === "hub", setId: set.id, openCost: o.openCost }, limit);
     const root = buildResult(comp.root, sol, byKey, cpc, catalog, true);
 
     const used = new Set<string>();
@@ -1080,6 +1181,7 @@ export function audit(input: AuditInput): AuditResult {
         filters: s.leaves.filter((l) => l.kind === "pattern" && !isUnresolvedFilter(l.filter)).map((l) => (l as { filter: PatternFilter }).filter),
         missingCourses: m.courses,
         missingCredits: m.credits,
+        byCredits: s.credits != null,
         unresolved: s.unresolved,
         ...(s.node.note ? { note: s.node.note } : {}),
         ...(s.node.source_url ? { sourceUrl: s.node.source_url } : {}),

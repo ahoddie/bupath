@@ -24,6 +24,26 @@ export const CGS_PROGRAM_ID = "cgs-program-of-study";
 export const CGS_CORE_YEARS = 2;
 /** Units a CGS student needs by the end of year 2 to continue into a degree school. */
 export const CGS_CONTINUATION_UNITS = 63;
+/**
+ * The CGS Academic Pathways (bu.edu/cgs/resources/academic-advising/academics/pathways/, read 2026-11-28):
+ * the majors each school's pathways reach. CAS lists sample pathways and plans its other majors with a CGS advisor.
+ */
+export const CGS_PATHWAYS: Record<string, string[] | "any"> = {
+  cas: "any",
+  com: ["com-bs-advertising", "com-bs-film-and-television", "com-bs-journalism", "com-bs-media-science", "com-bs-public-relations"],
+  eng: ["eng-bs-biomedical-engineering", "eng-bs-computer-engineering", "eng-bs-electrical-engineering", "eng-bs-mechanical-engineering"],
+  cds: ["cds-bs-data-science"],
+  sar: ["sar-bs-behavior-and-health", "sar-bs-health-science", "sar-bs-human-physiology", "sar-bs-nutrition", "sar-bs-speech-language-and-hearing-sciences"],
+  sha: ["sha-bs-hospitality-administration"],
+  questrom: ["questrom-bsba-business-administration"],
+  wheelock: ["wheelock-bs-education-and-human-development"],
+};
+
+/** A CGS Academic Pathway leads into this major in this school. */
+export function cgsPathwayTo(school: string, programId: string | undefined): boolean {
+  const p = CGS_PATHWAYS[school];
+  return p === "any" || (!!p && !!programId && p.includes(programId));
+}
 
 export type { CgsPath };
 
@@ -162,6 +182,59 @@ export function withLondonSections(node: RuleNode): RuleNode {
   if (node.type === "pattern" && node.filter.exclude?.some(isCgsCourse))
     return { ...node, filter: { ...node.filter, exclude: [...node.filter.exclude, ...node.filter.exclude.filter(isCgsCourse).map((x) => `${x}E`)] } };
   if ("children" in node && Array.isArray(node.children)) return { ...node, children: childrenOf(node).map(withLondonSections) } as RuleNode;
+  return node;
+}
+
+const course = (c: string): RuleNode => ({ type: "course", course: c });
+const PAIR = (a: string, b: string): RuleNode[] => [course(a), course(b)];
+
+/**
+ * The CGS Natural Sciences requirement a pathway replaces (the pathway pages, read 2026-11-28): engineering and
+ * physics students take Introductory Physics in place of NS 201 and NS 202, chemistry majors General Chemistry,
+ * biology and human physiology students BI 108 in place of NS 202, and nutrition students BI 107 and BI 108.
+ */
+const CGS_SCIENCE: { test: (programId: string) => boolean; children: RuleNode[]; note: string }[] = [
+  { test: (id) => id.startsWith("eng-bs-"), children: PAIR("CAS PY 211", "CAS PY 212"), note: "ENG pathway students in good standing take CAS PY 211 and PY 212 in place of CGS NS 201 and NS 202." },
+  {
+    test: (id) => id === "cas-ba-physics",
+    children: [
+      { type: "one_of", children: PAIR("CAS PY 211", "CAS PY 251") },
+      { type: "one_of", children: PAIR("CAS PY 212", "CAS PY 252") },
+    ],
+    note: "Physics majors in good standing take Introductory Physics in place of CGS NS 201 and NS 202.",
+  },
+  { test: (id) => ["cas-ba-chemistry", "cas-ba-chemistry-chemical-biology", "cas-ba-chemistry-materials-and-nanoscience"].includes(id), children: PAIR("CAS CH 109", "CAS CH 110"), note: "Chemistry majors in good standing take CAS CH 109 and CH 110 in place of CGS NS 201 and NS 202." },
+  { test: (id) => id === "cas-ba-biology" || id.startsWith("cas-ba-biology-") || id === "sar-bs-human-physiology", children: PAIR("CGS NS 201", "CAS BI 108"), note: "Biology and Human Physiology students take CAS BI 108 in place of CGS NS 202." },
+  { test: (id) => id === "sar-bs-nutrition", children: PAIR("CAS BI 107", "CAS BI 108"), note: "Nutrition students take CAS BI 107 and BI 108 in place of CGS NS 201 and NS 202." },
+];
+
+/** The CGS core with the Natural Sciences courses the student's pathway takes in place of NS 201 and NS 202. */
+export function withPathwayScience(node: RuleNode, programId: string | undefined): RuleNode {
+  const rule = programId ? CGS_SCIENCE.find((r) => r.test(programId)) : undefined;
+  if (!rule) return node;
+  const swap = (n: RuleNode): RuleNode => {
+    if (n.type === "all_of" && childrenOf(n).some((c) => c.type === "course" && /^CGS NS 20[12]$/.test(c.course)))
+      return { ...n, note: rule.note, children: rule.children };
+    if ("children" in n && Array.isArray(n.children)) return { ...n, children: childrenOf(n).map(swap) } as RuleNode;
+    return n;
+  };
+  return swap(node);
+}
+
+/**
+ * A degree school's writing courses as a CGS student meets them: CGS RH 104 (or its London section) is the
+ * first-year writing seminar in place of CAS WR 120, and CGS RH 103 the writing and research seminar in place of WR 15x.
+ */
+export function withCgsWriting(node: RuleNode): RuleNode {
+  const fyw = ["CGS RH 104", "CGS RH 104E"];
+  if (node.type === "course" && node.course === "CAS WR 120") return { type: "one_of", label: node.label ?? node.course, note: node.note, children: [node, ...fyw.map(course)] };
+  const kids = "children" in node && Array.isArray(node.children) ? childrenOf(node) : null;
+  if (node.type === "one_of" && kids?.length && kids.every((c) => c.type === "course")) {
+    const codes = kids.map((c) => (c as { course: string }).course);
+    if (codes.every((c) => /^CAS WR 15\d$/.test(c))) return { ...node, children: [...kids, course("CGS RH 103")] };
+    if (codes.includes("CAS WR 120") && codes.every((c) => /^(CAS WR 1[02]0|KHC ST 111)$/.test(c))) return { ...node, children: [...kids, ...fyw.map(course)] };
+  }
+  if (kids) return { ...node, children: kids.map(withCgsWriting) } as RuleNode;
   return node;
 }
 

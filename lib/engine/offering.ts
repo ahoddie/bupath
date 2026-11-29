@@ -40,7 +40,7 @@ export interface OfferingParams {
 }
 
 /** Bump when the model changes, so cached offering tables are rebuilt. */
-export const OFFERING_MODEL_VERSION = 8;
+export const OFFERING_MODEL_VERSION = 10;
 
 export const DEFAULT_PARAMS: OfferingParams = { decay: 0.75, priorStrength: 1, notInBulletinFactor: 0.1 };
 
@@ -70,6 +70,8 @@ export interface FitOptions {
   catalog?: Catalog;
   params?: Partial<OfferingParams>;
   calibration?: Calibration | null;
+  /** Courses the current Bulletin's program pages name: part of that Bulletin even where its course pages miss them. */
+  programNamed?: ReadonlySet<string>;
 }
 
 function deptKey(code: string): string {
@@ -141,7 +143,8 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
     const startYear = Math.min(first ?? -Infinity, firstRun ? parseStrm(firstRun).year : Infinity);
     const d = deptKey(code);
     return (termsBySeason.get(season) ?? [])
-      .filter((t) => !deptGap.has(`${d}|${t.strm}`) && !courseGap.has(`${code}|${t.strm}`))
+      // a thin term still counts where the course has a section on record (CAS LF 351 in Fall 2025)
+      .filter((t) => ran.has(t.strm) || (!deptGap.has(`${d}|${t.strm}`) && !courseGap.has(`${code}|${t.strm}`)))
       .filter((t) => startYear === -Infinity || startYear === Infinity || t.year >= startYear)
       .map((t) => ({ year: t.year, ran: ran.has(t.strm) }));
   };
@@ -264,7 +267,7 @@ export function fitOfferingModel(history: OfferingHistory, opts: FitOptions = {}
     }
 
     const course = opts.catalog?.get(code);
-    if (course && history.currentCatalogYear && course.catalogYears.length && !course.catalogYears.includes(history.currentCatalogYear) && deptListed(code)) {
+    if (course && history.currentCatalogYear && course.catalogYears.length && !course.catalogYears.includes(history.currentCatalogYear) && deptListed(code) && !opts.programNamed?.has(code)) {
       pattern = "not_in_bulletin";
       p *= params.notInBulletinFactor;
       reason = `not listed in the ${history.currentCatalogYear} Bulletin; ${reason}`;
@@ -297,7 +300,8 @@ function clamp(p: number): number {
 
 /**
  * (department|term) pairs where the schedule scrape is thin: a department with under 40%
- * of its usual sections for that season. Its courses count as unobserved there, not as not running.
+ * of its usual sections for that season. Its courses count as unobserved there, not as not running,
+ * apart from the ones with a section on record there.
  */
 export function deptGaps(history: OfferingHistory): Set<string> {
   const complete = history.terms.filter((t) => t.complete);

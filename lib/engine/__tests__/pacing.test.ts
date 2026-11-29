@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { planDegree, type OfferingLookup } from "../planner";
 import { nextTerm, parseStrm } from "../terms";
-import { finalYear, firstFall, timingFromBulletin, yearFromText, yearOfStudy, DEFAULT_TIMING } from "../timing";
+import { finalYear, firstFall, rulesFor, timingFromBulletin, yearFromText, yearOfStudy, DEFAULT_TIMING } from "../timing";
 import type { Course, Plan, PlanItem, PlanTerm, RequirementSet, Student } from "../types";
 import { validatePlan, type IssueCode } from "../validate";
 import { c, catalogOf, course, prefs } from "./fixtures";
@@ -121,6 +121,44 @@ describe("timing helpers", () => {
       [["CAS PH 250", "CAS PH 251"], 4],
       [["CAS PH 150"], 1],
     ]);
+  });
+});
+
+describe("Bulletin notes and Wheelock practica", () => {
+  it("times only the courses a note's sentence names, sentence by sentence", () => {
+    const set: RequirementSet = {
+      id: "s",
+      layer: "major",
+      name: "s",
+      policies: [],
+      tree: {
+        type: "all_of",
+        children: [
+          { type: "all_of", note: "WED ME 506 is taken in the first term of senior year and WED ME 508 in the second.", children: [c("WED ME 506"), c("WED ME 508"), c("WED ME 559")] },
+          { type: "one_of", note: "See the core section for first-year guidelines. Recommended: CFA TH 353.", children: [c("CFA TH 174"), c("CFA TH 353")] },
+        ],
+      },
+    };
+    const rows = timingFromBulletin([set], catalogOf([]));
+    expect(rows.map((x) => [x.match.codes, x.minYear])).toEqual([[["WED ME 506", "WED ME 508"], 4]]);
+  });
+
+  it("keeps student teaching in the final year and other practica from year 3", () => {
+    const cat3 = catalogOf([
+      course("WED TL 586", { title: "Practicum I MFL 5\u201312" }),
+      course("WED WL 548", { title: "Practicum in Spanish as a World Language, PK-6" }),
+      course("WED ED 415", { title: "Practicum 1: Educational Design" }),
+      course("WED CT 375", { title: "Pre-Practicum" }),
+      course("WED ED 246", { title: "Practicum in Peer Leadership and Mentoring" }),
+      course("CAS PO 314", { title: "Election Campaign Practicum" }),
+    ]);
+    const ids = (code: string) => rulesFor(code, DEFAULT_TIMING, cat3).map((r) => r.id).filter((id) => id === "student-teaching" || id === "pre-practicum");
+    expect(ids("WED TL 586")).toEqual(["student-teaching", "pre-practicum"]);
+    expect(ids("WED WL 548")).toEqual(["student-teaching", "pre-practicum"]);
+    expect(ids("WED ED 415")).toEqual(["pre-practicum"]);
+    expect(ids("WED CT 375")).toEqual(["pre-practicum"]);
+    expect(ids("WED ED 246")).toEqual([]);
+    expect(ids("CAS PO 314")).toEqual([]);
   });
 });
 

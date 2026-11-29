@@ -9,6 +9,7 @@ import { isSummer, termLabel } from "./terms";
 import {
   DEFAULT_TIMING,
   finalYear,
+  finalYearOk,
   firstFall,
   homeSchoolOf,
   LEVEL_ORDER_RULE,
@@ -265,7 +266,9 @@ export function validatePlan(input: ValidateInput): Issue[] {
       if (t.kind === "abroad") {
         const pid = t.abroadProgramId ?? prefs.abroadTerms.find((a) => a.strm === t.strm)?.programId;
         const prog = pid ? input.abroadPrograms?.get(pid) : undefined;
-        if (!prog?.offeredCourses.includes(i.code))
+        // a program that gives music majors their lessons and ensembles holds the term's lesson and ensemble
+        const lesson = !!prog?.musicLessons && /^CFA (ML|MP) /.test(i.code);
+        if (!prog?.offeredCourses.includes(i.code) && !lesson)
           issues.push({
             code: "ABROAD_NOT_OFFERED",
             severity: prog && prog.offeredCourses.length ? "error" : "warning",
@@ -486,7 +489,7 @@ function checkPacing(
         broken = true;
         why = `planned in ${termLabel(p.strm)}, not ${termLabel(fall1)}`;
       }
-      if (r.kind === "final_year" && y < lastYear) {
+      if (r.kind === "final_year" && !finalYearOk(p.code, p.strm, y, lastYear, catalog)) {
         broken = true;
         why = `planned in year ${y}; the final year is year ${lastYear}`;
       }

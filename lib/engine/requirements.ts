@@ -9,8 +9,8 @@
  * the Bulletin rules out come back as issues.
  */
 import { policiesFrom, layerForProgramKind, type ProgramFile } from "./adapters";
-import { CGS_PROGRAM_ID, withLondonSections } from "./cgs";
-import { BU_RULES, type CgsPath, type RequirementSet, type RuleNode, type Strm } from "./types";
+import { cgsPathwayTo, CGS_PROGRAM_ID, withCgsWriting, withLondonSections, withPathwayScience } from "./cgs";
+import { BU_RULES, type Catalog, type CgsPath, type RequirementSet, type RuleNode, type Strm } from "./types";
 
 // ---------------------------------------------------------------- inputs
 
@@ -70,7 +70,8 @@ export type BuildIssueCode =
   | "SECOND_COLLEGE_LAYER_SKIPPED"
   | "ACCELERATED_MAJOR_MISSING"
   | "HONORS_MAJOR_MISSING"
-  | "CGS_CONTINUING_SCHOOL_MISSING";
+  | "CGS_CONTINUING_SCHOOL_MISSING"
+  | "CGS_NO_PATHWAY";
 
 export interface BuildIssue {
   code: BuildIssueCode;
@@ -302,6 +303,48 @@ export function setsForEntry(sets: RequirementSet[], entryStrm: string, who?: En
 }
 
 /**
+ * Requirements taken every term in residence ("a music organization every term in residence, up to eight terms")
+ * hold one term's share less for each term the student spends away from BU.
+ */
+export function setsForTermsAway(sets: RequirementSet[], away: number): RequirementSet[] {
+  if (away <= 0) return sets;
+  const less = (node: RuleNode): RuleNode => {
+    const each = node.each_term ?? 0;
+    let out = node;
+    if (each > 0) {
+      const off = each * away;
+      if (node.type === "pattern" && node.count != null) out = { ...node, count: Math.max(0, node.count - off) };
+      else if (node.type === "pattern" && node.credits != null) out = { ...node, credits: Math.max(0, node.credits - off) };
+      else if (node.type === "credits_from") out = { ...node, credits: Math.max(0, node.credits - off) };
+      else if (node.type === "n_of" && node.n != null) out = { ...node, n: Math.max(0, node.n - off) };
+    }
+    if (!("children" in out) || !Array.isArray(out.children)) return out;
+    const children = out.children.map(less);
+    return children.every((c, i) => c === (out as { children: RuleNode[] }).children[i]) ? out : ({ ...out, children } as RuleNode);
+  };
+  return sets.map((set) => {
+    const tree = less(set.tree);
+    return tree === set.tree ? set : { ...set, tree };
+  });
+}
+
+/**
+ * Units a variable-credit course carries for this student: applied lessons are "Var" in the Bulletin, and the
+ * program's own outline gives one term's units (3 a term in Performance, 2 in Composition and Theory).
+ */
+export function termUnits(sets: RequirementSet[], catalog: Catalog): Map<string, number> {
+  const out = new Map<string, number>();
+  const walk = (node: RuleNode) => {
+    if (node.type === "credits_from" && (node.each_term ?? 0) > 0)
+      for (const k of node.children)
+        if (k.type === "course" && catalog.get(k.course)?.variableCredits && !out.has(k.course)) out.set(k.course, node.each_term!);
+    if ("children" in node && Array.isArray(node.children)) node.children.forEach(walk);
+  };
+  for (const s of sets) walk(s.tree);
+  return out;
+}
+
+/**
  * The majors a departmental honors program belongs to ("Honors in Economics" goes with the BA in Economics),
  * from its `honors_for` policy; empty for a program that sits beside any major (Kilachand, Questrom Honors).
  */
@@ -326,6 +369,13 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
       severity: "error",
       programs: [CGS_PROGRAM_ID],
       reason: "CGS students finish their degree in another school, so the college here is the school they continue into (CAS, COM, Questrom and others)",
+    });
+  else if (sel.cgs && !cgsPathwayTo(college, sel.majors[0]?.programId))
+    issues.push({
+      code: "CGS_NO_PATHWAY",
+      severity: "warning",
+      programs: [CGS_PROGRAM_ID, ...(sel.majors[0] ? [sel.majors[0].programId] : [])],
+      reason: `CGS Academic Pathways lead into CAS majors and into chosen majors in COM, ENG, CDS, Sargent, Hospitality, Questrom and Wheelock; a CGS advisor plans a move into this one${college === "cfa" ? ", along with an audition or portfolio" : ""}`,
     });
 
   const programRows = (id: string) => lib.programs.filter((p) => p.program_id === id);
@@ -499,7 +549,7 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
       // CGS is a school layer: its core overlays the HUB and the continuing school's sets
       const set = fromProgram(file, "college");
       set.name = `College of General Studies ${file.name}`;
-      set.tree = withLondonSections(set.tree);
+      set.tree = withLondonSections(withPathwayScience(set.tree, sel.majors[0]?.programId));
       add(set, file.catalog_year, "College of General Studies core, years 1 and 2");
       cgs = { programSetId: set.id };
     }
@@ -572,5 +622,7 @@ export function buildRequirements(sel: ProgramSelection, lib: RequirementLibrary
   addLayer("university", undefined, "university", "university-wide", "university-wide bachelor's rules");
   for (const s of sets) s.tree = languageSequences(s.tree);
 
+  // the degree school's writing courses take the CGS rhetoric courses that stand in for them
+  if (cgs) for (const set of sets) if (set.id !== cgs.programSetId && set.id !== cgs.schoolSetId) set.tree = withCgsWriting(set.tree);
   return { sets, sources, issues, totalCredits, accelerated, cgs };
 }

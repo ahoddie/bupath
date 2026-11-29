@@ -35,6 +35,8 @@ import { academicYear, termAt } from "../terms";
 import type { AbroadProgram, Catalog, Course, OfferingHistory, RuleNode, Strm } from "../types";
 import { DEFAULT_DATA_DIR } from "./load-bupath-data";
 
+const ABROAD_ENROLLMENT = /\benrol\w* in (?:the )?BU.s Study Abroad\b/i;
+
 export interface EngineData {
   source: "supabase" | "json";
   /**
@@ -415,6 +417,9 @@ export async function loadEngineData(o: LoadOptions = {}): Promise<EngineData> {
     const c = catalog.get(code);
     if (c) c.abroadOnly = true;
   }
+  // a course for students on a BU Study Abroad program ("Enrollment in BU's Study Abroad Shanghai Programs")
+  // runs there only
+  for (const c of catalog.values()) if (ABROAD_ENROLLMENT.test(c.prerequisitesRaw ?? "")) c.abroadOnly = true;
   fillCatalogGaps(catalog, raw.sections, raw.library.programs.map((p) => p.rule_tree));
   const abroadPrograms = new Map(raw.abroad.map((r) => [r.id, abroadProgramFromRow(r)]));
   // courses only an abroad program lists join the catalog before it is indexed
@@ -443,6 +448,8 @@ export async function loadEngineData(o: LoadOptions = {}): Promise<EngineData> {
   const now = o.now ?? termAt(new Date());
   const terms = horizon(now, o.horizonYears ?? 6);
   const fingerprint = `${raw.fingerprint}-${now}-${terms.length}-m${OFFERING_MODEL_VERSION}`;
+  // a course a current program page requires ("WED CH 555 Student Teaching Practicum") is in that Bulletin
+  const programNamed = new Set(raw.library.programs.filter((p) => p.catalog_year === currentCatalogYear && p.rule_tree).flatMap((p) => [...coursesNamed(p.rule_tree as RuleNode)]));
   let model: OfferingModel | (() => OfferingModel) | null = null;
   let offeringTable: OfferingTable | null = null;
   if (history) {
@@ -452,13 +459,13 @@ export async function loadEngineData(o: LoadOptions = {}): Promise<EngineData> {
       const ays = [...new Set(history.terms.filter((t) => t.complete).map((t) => academicYear(t.strm)))].sort();
       const calYear = [...ays].reverse().find((y) => ays.includes(`${Number(y.slice(0, 4)) - 1}-${y.slice(0, 4)}`));
       const calibration = calYear ? backtestOfferings(history, { fitThrough: calYear, testYear: calYear, catalog }).calibration : null;
-      model = fitOfferingModel(history, { catalog, calibration });
+      model = fitOfferingModel(history, { catalog, calibration, programNamed });
       offeringTable = buildOfferingTable(model, [...catalog.keys(), ...history.byCourse.keys()], terms, fingerprint);
       if (!o.noDiskCache) writeCachedTable(offeringTable);
     } else {
       const h = history;
       const cal = offeringTable.calibration ?? null;
-      model = () => fitOfferingModel(h, { catalog, calibration: cal });
+      model = () => fitOfferingModel(h, { catalog, calibration: cal, programNamed });
     }
   }
   lap("offerings", t0);

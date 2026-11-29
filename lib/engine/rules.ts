@@ -13,10 +13,14 @@ export interface ParsedCode {
   numeric: number;
 }
 
-export function parseCode(code: string): ParsedCode | null {
+const parsedMemo = new Map<string, Readonly<ParsedCode> | null>();
+export function parseCode(code: string): Readonly<ParsedCode> | null {
+  let p = parsedMemo.get(code);
+  if (p !== undefined) return p;
   const m = /^([A-Z]{2,4})\s+([A-Z]{2})\s+(\d{3})([A-Z]?)$/.exec(code.trim());
-  if (!m) return null;
-  return { school: m[1], dept: m[2], number: m[3] + m[4], numeric: Number(m[3]) };
+  p = m ? Object.freeze({ school: m[1], dept: m[2], number: m[3] + m[4], numeric: Number(m[3]) }) : null;
+  parsedMemo.set(code, p);
+  return p;
 }
 
 /** Credits for a course, falling back to the standard 4 when the catalog does not know it. */
@@ -188,10 +192,27 @@ function standingWanted(value: unknown): keyof typeof STANDING_RANK | null {
   return null;
 }
 
-/** BU's advanced and intensive general chemistry sequences cover the standard one. */
+/**
+ * BU's advanced and intensive general chemistry sequences cover the standard one, and for CGS students
+ * CGS RH 104 is the first-year writing seminar and CGS RH 103 the writing and research seminar (the CGS pathway pages).
+ * Economics' theory sequence covers its analysis sequence (EC 405: "EC 201 (or EC 221), EC 202 (or EC 222),
+ * and EC 204 (or EC 224)"), and honors linear algebra covers linear algebra.
+ */
+const FYW_CGS = ["CGS RH 104", "CGS RH 104E"];
 const STRONGER: Record<string, string[]> = {
   "CAS CH 101": ["CAS CH 109", "CAS CH 111"],
   "CAS CH 102": ["CAS CH 110", "CAS CH 112"],
+  "CAS EC 201": ["CAS EC 221"],
+  "CAS EC 202": ["CAS EC 222"],
+  "CAS EC 203": ["CAS EC 223"],
+  "CAS EC 204": ["CAS EC 224"],
+  "CAS MA 242": ["CAS MA 442"],
+  "CAS WR 100": FYW_CGS,
+  "CAS WR 120": FYW_CGS,
+  "CAS WR 150": ["CGS RH 103"],
+  "CAS WR 151": ["CGS RH 103"],
+  "CAS WR 152": ["CGS RH 103"],
+  "CAS WR 153": ["CGS RH 103"],
 };
 
 /** Whether `code` meets a prerequisite of `named` by being the stronger course (CH 109 for CH 101). */
@@ -212,7 +233,8 @@ export function listedOnly(node: RuleNode | null | undefined, catalog: Catalog):
     if (n.type === "course") return known(n.course) ? n : null;
     if (!("children" in n) || !Array.isArray(n.children)) return n;
     const kids = n.children.map(go).filter((c): c is RuleNode => c !== null);
-    if (kids.length === n.children.length) return n;
+    // a child that lost an unlisted course comes back as a new node, so the parent changes with it
+    if (kids.length === n.children.length && kids.every((c, i) => c === n.children[i])) return n;
     if (!kids.length) return null;
     if (n.type === "all_of" || n.type === "one_of") return kids.length === 1 ? kids[0] : { ...n, children: kids };
     if (n.type === "n_of") return { ...n, n: Math.min(n.n ?? kids.length, kids.length), children: kids } as RuleNode;
@@ -224,6 +246,17 @@ export function listedOnly(node: RuleNode | null | undefined, catalog: Catalog):
   return out;
 }
 
+/** For each code, the courses whose cross-listings name it (rebuilt when the catalog grows, as a test's does). */
+const listedAsMemo = new WeakMap<Catalog, { size: number; by: Map<string, string[]> }>();
+function listedAs(catalog: Catalog): Map<string, string[]> {
+  const hit = listedAsMemo.get(catalog);
+  if (hit && hit.size === catalog.size) return hit.by;
+  const by = new Map<string, string[]>();
+  for (const [code, c] of catalog) for (const x of c.crossListings) by.set(x, [...(by.get(x) ?? []), code]);
+  listedAsMemo.set(catalog, { size: catalog.size, by });
+  return by;
+}
+
 /** Evaluate a prerequisite or corequisite tree against a set of finished courses. */
 export function evalPrereq(node: RuleNode | null | undefined, ctx: PrereqContext): PrereqResult {
   node = listedOnly(node, ctx.catalog);
@@ -232,7 +265,11 @@ export function evalPrereq(node: RuleNode | null | undefined, ctx: PrereqContext
     if (ctx.done.has(code)) return true;
     // a CGS London section (CGS RH 104E) meets a requisite that names the Boston code
     if (code.startsWith("CGS ") && ctx.done.has(`${code}E`)) return true;
-    for (const d of ctx.done) if (sameCourse(code, d, ctx.catalog)) return true;
+    // the same course renamed or cross-listed either way (sameCourse), looked up rather than walked
+    const re = renamedCode(code);
+    if (re && ctx.done.has(re)) return true;
+    if (ctx.catalog.get(code)?.crossListings.some((x) => ctx.done.has(x))) return true;
+    if (listedAs(ctx.catalog).get(code)?.some((x) => ctx.done.has(x))) return true;
     // the advanced or intensive version of a course ("CH 102 or equivalent": CH 110 or CH 112)
     return (STRONGER[code] ?? []).some((x) => ctx.done.has(x));
   };

@@ -213,3 +213,60 @@ describe("audit", () => {
     expect(r.sets[0].open[0].unresolved).toBe(true);
   });
 });
+
+describe("trees with more combinations than the search lists", () => {
+  it("keeps every part of the tree in each combination it lists", () => {
+    // two lab choices list nine ways before General Chemistry (CH 109 with CH 112, or CH 109 with CH 110) joins them;
+    // the student took CH 109 and CH 110
+    const codes = ["CAS CH 109", "CAS CH 110", "CAS CH 112", ...Array.from({ length: 12 }, (_, i) => `CAS CH ${301 + i}`)];
+    const catalog = catalogOf(codes.map((x) => course(x)));
+    // each lab choice: a lecture with its lab, three ways
+    const pair = (x: string, y: string) => ({ type: "all_of" as const, children: [c(x), c(y)] });
+    const lab = (label: string, from: string[]) => ({ type: "one_of" as const, label, children: [0, 2, 4].map((k) => pair(from[k], from[k + 1])) });
+    const tree = {
+      type: "all_of" as const,
+      children: [
+        lab("Lab A", codes.slice(3, 9)),
+        lab("Lab B", codes.slice(9, 15)),
+        { type: "one_of" as const, label: "General Chemistry", children: [{ type: "all_of" as const, children: [c("CAS CH 109"), c("CAS CH 112")] }, { type: "all_of" as const, children: [c("CAS CH 109"), c("CAS CH 110")] }] },
+      ],
+    };
+    const pool = buildPool([done("CAS CH 109"), done("CAS CH 110")], undefined, catalog, { useAP: true });
+    const a = audit({ catalog, sets: [{ id: "m", layer: "major", name: "m", policies: [], tree }], pool, options: { maxAlternatives: 4 } });
+    const [, , chem] = a.sets[0].root.children!;
+    expect(chem.status).toBe("satisfied");
+    expect(chem.appliedCourses).toEqual(["CAS CH 109", "CAS CH 110"]);
+    expect(a.sets[0].root.missingCredits).toBe(16);
+  });
+});
+
+describe("equal options still open", () => {
+  // General Chemistry as Teaching of Chemistry lists it, and a language requirement that an exam score also meets
+  const codes = ["CAS CH 111", "CAS CH 112", "CAS CH 109", "CAS CH 110", "CAS LW 212", "CAS LW 311", "CAS LS 212", "CAS LS 303"];
+  const catalog = catalogOf(codes.map((x) => course(x)));
+  const pair = (x: string, y: string) => ({ type: "all_of" as const, children: [c(x), c(y)] });
+  const tree = {
+    type: "all_of" as const,
+    children: [
+      { type: "one_of" as const, label: "General chemistry", children: [pair("CAS CH 111", "CAS CH 112"), pair("CAS CH 109", "CAS CH 110")] },
+      {
+        type: "one_of" as const,
+        label: "Second Language Requirement",
+        children: [
+          { type: "pattern" as const, label: "Placement exam", filter: { attribute: "placement" } },
+          { type: "one_of" as const, label: "Wolof", children: [c("CAS LW 212"), { type: "pattern" as const, filter: { school: "CAS", dept: "LW", min_number: 300 } }] },
+          { type: "one_of" as const, label: "Spanish", children: [c("CAS LS 212"), { type: "pattern" as const, filter: { school: "CAS", dept: "LS", min_number: 300 } }] },
+        ],
+      },
+    ],
+  };
+  const pool = buildPool([], undefined, catalog, { useAP: true });
+  // CH 111 and CH 112 have not run lately; Wolof runs one section, Spanish many
+  const openCost = (code: string) => ({ "CAS CH 111": 1, "CAS CH 112": 0.4, "CAS LW 212": 0.4, "CAS LW 311": 0.6, "CAS LS 303": 0.2 })[code] ?? 0;
+  it("takes the option whose courses run, and a course over an exam score", () => {
+    const a = audit({ catalog, sets: [{ id: "m", layer: "major", name: "m", policies: [], tree } as RequirementSet], pool, options: { openCost } });
+    const [chem, language] = a.sets[0].root.children!;
+    expect(chem.children!.map((x) => x.status)).toEqual(["not_chosen", "missing"]);
+    expect(language.children!.map((x) => x.status)).toEqual(["not_chosen", "not_chosen", "missing"]);
+  });
+});

@@ -48,6 +48,8 @@ interface NodeBase {
   overlay?: boolean;
   /** When the Bulletin places these courses: in the final year, or inside a window of years ("junior year"). */
   timing?: NodeTiming | null;
+  /** Taken every term in residence: the units (or courses, for a node counted in courses) one term at BU holds. A term abroad takes one term's share off. */
+  each_term?: number | null;
   source_url?: string | null;
 }
 
@@ -175,6 +177,8 @@ export interface Course {
   credits: number;
   creditsMin?: number | null;
   creditsMax?: number | null;
+  /** The Bulletin lists the credits as variable ("Var", applied lessons): a program's own units for one term decide them. */
+  variableCredits?: boolean;
   prerequisites: RuleNode | null;
   prerequisitesParse?: "parsed" | "partial" | "unparsed" | "none";
   prerequisitesRaw?: string | null;
@@ -371,6 +375,8 @@ export interface AbroadProgram {
   courses?: AbroadCourse[];
   /** Areas of study the program lists ("Economics", "International Relations"). */
   areas?: string[];
+  /** The program gives music majors their lessons and ensembles (London Music with the Royal College of Music). */
+  musicLessons?: boolean;
   city?: string | null;
   country?: string | null;
 }

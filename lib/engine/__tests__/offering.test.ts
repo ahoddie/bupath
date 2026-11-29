@@ -126,6 +126,15 @@ describe("backtest on synthetic history", () => {
 });
 
 describe("abroadOnlyCourses", () => {
+  it("counts a term the schedule scrape thinned when the course has a section there", () => {
+    // ten LF courses run every fall until Fall 2025, when only LF 351 shows up
+    const many = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`CAS LF ${300 + i}`, ["2228", "2238", "2248"]]));
+    const thin = history({ ...many, "CAS LF 351": ["2258"] }, ["2228", "2238", "2248", "2258"]);
+    const p = fitOfferingModel(thin).predict("CAS LF 351", "2268");
+    expect(p.reason).toMatch(/ran 1 of the last 4 falls/);
+    expect(fitOfferingModel(thin).predict("CAS LF 300", "2268").reason).toMatch(/of the last 3 falls/);
+  });
+
   it("marks courses that run only at sites abroad", () => {
     const row = (course_code: string, campus_location: string, enrollment_total = 0) => ({ strm: "2268", course_code, section: "A1", campus_location, enrollment_total });
     const set = abroadOnlyCourses([

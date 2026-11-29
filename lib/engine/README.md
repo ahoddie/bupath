@@ -44,6 +44,9 @@ file's `rule_tree` or a course's `prerequisites` loads unchanged. Node types:
 `max_from`, plus `condition` in prerequisite trees. Every node may carry
 `label`, `note` and `source_url`. Term codes are the scrape's PeopleSoft `strm`
 (`2268` = Fall 2026; season digit 1 spring, 5 summer 1, 6 summer 2, 8 fall).
+A prerequisite that names a course BU no longer lists (LF 303 in LF 350's "one
+of LF 303, 307, 308 …") reads as the courses still listed, at any depth of the
+tree (`listedOnly`).
 
 `adapters.ts` maps the scrape's snake_case rows to engine types:
 `courseFromRow` (courses), `offeringHistoryFromSections` (sections + terms),
@@ -55,13 +58,30 @@ Hub units and prerequisites (`abroadOnly`), cross-listed with the codes listed
 beside it ("CAS HI 254/IR 306"). `fillCatalogGaps` marks a course repeatable when a program lists it for
 several terms or for more credits than one term carries, and reads a class
 standing ("Restricted to Juniors and Seniors") from a prerequisite that did not
-parse. A schedule variant such as CAS BI 315S stands in for its home course
+parse. A prerequisite the Bulletin lists only for graduate students
+("Graduate Prerequisites: (WEDSE 706)" on WED SE 515) leaves an undergraduate
+with none, and a prerequisite under a school's former code (SED ED 410) points
+to the course under its current one (WED ED 410) when the catalog lists that
+one later. A schedule variant such as CAS BI 315S stands in for its home course
 only where a requirement names it. `fillCatalogGaps` also links each lettered
 code (S for a summer section, E for an abroad one) to its home course when the
 catalog has one: the variant gets `variantOf` and the home course gets
 `variants`, each with the seasons it ran and whether it runs abroad. Search
 lists a variant under its home course and adds its seasons to the home
-course's season filter.
+course's season filter. An E code (abroad) has a home course only when that
+course ran at BU in the United States: a section on a U.S. campus outside
+Extension, with students enrolled and meeting days set.
+
+Language courses past the fourth semester (CAS LF 458, a course taught in
+French that names no French course) take the language's fourth-semester course
+(LF 212) beside their other prerequisites, and an upper-level language course a
+program abroad lists with no prerequisite (LF 300 in Paris) takes it too.
+Courses taught in English (literature in translation) keep their own
+prerequisites. A course that lists no prerequisite at all takes the
+fourth-semester course only when it is taught in the language or, from the 300
+level, its title reads as language study ("Japanese through Food Culture",
+"Advanced Arabic"): a culture course such as LC 261 Chinese Religion or LJ 460
+on Haruki Murakami is open without the language.
 
 ## types.ts
 
@@ -121,7 +141,20 @@ How courses are assigned:
    enumerated, and the alternative with the fewest unmet credits wins (ties:
    fewer unreadable credits, fewer missing courses, more completed courses).
    Past 256 alternatives, each oversized choice keeps its best branches scored
-   alone.
+   alone, and each option of a later choice still joins the first way listed so
+   far, so a Chemistry plan meets General Chemistry with CH 109 and CH 110 beside
+   its many ways to take the labs.
+   Between options still equally open, the planner's `openCost` (how rarely a
+   course runs, and in how few sections) breaks the tie: General Chemistry with
+   CH 109 and CH 110 over CH 111 and CH 112, which have not run lately, and the
+   language requirement in a language that runs many sections over an exam score
+   no plan can take.
+   An option that names a course missing from the newest course list steps
+   aside while enough options remain, unless the student has taken it: CH 112
+   last appears in 2025-26, so "CH 109, CH 112" gives way to "CH 109, CH 110".
+   An option naming only unlisted courses steps aside first. The planner passes
+   `retired`, which keeps a course BU still runs at a fair chance (OTP MS 501,
+   which the 2026-27 list leaves out).
 4. `max_from` is a gate of capacity `max` between its courses and the slots of
    the enclosing requirement; its courses also become eligible there.
    `unit: "credit"` caps at `max / 4` courses. `exclusion` removes its courses
@@ -181,14 +214,18 @@ The model:
 1. **Season-specific counts with recency weighting.** Each observed past term
    of the target season is a trial (ran or not), weighted `0.75^age` (age 0 for
    last year). Terms before a course first appears in the Bulletin are not
-   counted against it. Incomplete scrape terms are skipped.
+   counted against it. Incomplete scrape terms are skipped, along with a term
+   where a department's or a course's sections are missing from the scrape;
+   a term where the course itself ran still counts as a run.
 2. **Beta prior pooled by department and level.** Prior mean = the weighted
    rate of courses in the same department and level that season (falling back
    to department, then level, then all courses); prior strength κ = 1.
    Posterior mean = (κ·m + Σw·ran) / (κ + Σw).
 3. **Patterns.** Every fall/spring/term, fall only, spring only, summer only,
    alternate years (scored on same-parity years only, with a neutral prior), new
-   or unseen, and not in the current Bulletin (probability × 0.1).
+   or unseen, and not in the current Bulletin (probability × 0.1). A course a
+   current program names (`FitOptions.programNamed`) keeps its odds when its
+   Bulletin page is missing, since the program still lists it.
 4. **Confidence.** High with at least 2.5 weighted trials, a clear pattern and
    a probability under 15% or over 85%; medium with at least 1.2; else low.
    Predictions more than two years past the data drop a level.
@@ -269,14 +306,74 @@ returns `{ plan, audit }`.
      add, in a department the student's own programs name, intro level, and
      no Bulletin timing rule of its own (a majors' workshop or a capstone).
      Language courses come only in a language the student already takes.
+     Each pick costs 1 plus the prerequisites it still needs, so the search
+     weighs PH 100 and EN 120 against BI 116 with CH 101 by courses taken.
+   - A requirement option's prerequisite chain costs 3 a course when an open
+     requirement of the student's own also takes that course, else 12.
+   - A prerequisite with options takes the one the student's major, minor or
+     college names, and a heritage speakers' language course ("for students
+     who speak Mandarin") gives way to the standard track. Integrated Science
+     Experience courses go only to students already in it.
+   - Options of one prerequisite in one department and level are one course
+     for a plan (`alternativesIn`): with CH 102 taken, CH 116 stays out, and
+     with CH 109 placed, CH 101 does too. A course that leads to the other
+     (CH 101 to CH 102) stays apart, and so do the courses of a long list (LG
+     350's "one of LG 305, 307, 308 ..."), each of which counts on its own. A
+     requirement that names a course still takes it.
+   - Where too few of a list's courses run at least half the time, those that
+     do come first and the rest fill what is left.
+   - A language pick keeps the rest of that requirement in the same language,
+     and a Hub or free-elective slot takes a language course only in a language
+     the student already studies.
+   - A course missing from the newest course list counts as retired, unless the
+     student has taken it or BU still runs it at a fair chance, and stays out of
+     choices and open slots.
+   - A course in a numbered sequence (`sequenceStep`: ASL 1 to 6 as WED DE 381
+     to DE 386, each after the one numbered just before it) skips the
+     upper-level-later rule, so it runs one a term from the first year.
+   - A requirement option's odds (`termProb`) count the terms it can reach:
+     those its timing rules allow, those its prerequisite chain reaches from
+     what the student has taken (LC 420 after LC 111 through LC 311 and a
+     second 300-level course). A term abroad counts for none of them: LF 478's
+     spring in Arezzo leaves it out of a French plan.
+   - A requirement pick placed below a fair chance (`lowOddsPicks`) gives way:
+     the planner plans again without it, and keeps the new plan when it
+     finishes no later, with no more errors, no more courses off their timing
+     rules, and fewer such picks or picks off their timing rules (with as
+     many, the plan that finishes earlier or whose courses sit nearer a fair
+     chance in all). A course that took a skipped pick's place at low odds too
+     gives way with it, and so does a pick that meets a low-odds course's
+     prerequisite too late for its good term (`blockPicks`).
+     A requirement pick in a term past the target (`latePicks`) gives way
+     the same way: Physics with Army ROTC and a gap semester trades the
+     track ending in PY 452, which follows the senior spring's PY 451, for
+     one that finishes in the terms the plan has, and Human Physiology trades
+     HS 375, a fall course after the senior fall's BI 315, for HS 438 in that
+     fall. A pick gives way when its prerequisite sits in or after the last
+     term by the target that runs it well and a term by the target has room
+     for another option; a plan past the target on credits keeps its options.
+     A pick that gives way takes its cross-listings with it (AA 297, HI 297
+     and WS 297 are one course), and the audit prices it as a course that
+     rarely runs (`openCost`), so a choice of options takes another one: BI
+     513, a fall lab that needs senior standing, gives way to CH 524 in a
+     spring for a Biochemistry student in Army ROTC with a gap semester. When
+     a course's one good term is full (a fall of fall-only Chinese courses,
+     where the fall-only capstone XL 479 belongs), the picks filling that term
+     (`crowdPicks`) give way one at a time, then together, and last the
+     choices plan again with that term left out of their odds
+     (`crowdTerms`), so the lists pick courses that run in other terms.
    - A cap inside a list (`max_from`, "at most one from outside MO") limits
      the picks made under it (`OpenSlot.capFor`).
    - A pattern with too few courses below 500 also takes 500-level ones.
    - A numbered CGS core course (103, 104, 201, 202) is picked only as part
      of the student's own core.
+   - In the audit, a choice of single courses inside a list ("LC 212 or LC
+     216" among two courses) counts at most once toward the list.
 2. **Place.** Locked courses stay where the student put them. The rest go in
    topological order (prerequisites first; must-take, then the longest
-   prerequisite chains, then lower course numbers). For each course every
+   prerequisite chains, then lower course numbers). A course due before a
+   term abroad, or before a course that is, comes ahead of the rest in the
+   order it is due. For each course every
    term is scored, and the best-scoring term that passes the constraints wins:
    - **Constraints:** prerequisites done; room under the load and the
      18-credit line (20 with overload; 2 courses per summer session, summer
@@ -303,15 +400,61 @@ returns `{ plan, audit }`.
      after the major's chains unless a major course needs them.
    - **Repair.** Once everything is placed, each course in an added term
      tries a regular term again, moving up to four other courses along a
-     chain to make room (every move keeps prerequisites, timing and the
-     offering threshold). An added term left empty goes away with its notes.
+     chain to make room (every move keeps prerequisites, corequisites, timing
+     and the offering threshold, and parts of one course stay in order, part 1
+     before part 2). A course with corequisites comes back too, to a term where
+     they come with it or before it (a practicum beside its methods course). A
+     course that rarely runs anywhere comes back to a term about as likely as
+     its added one, and a course moved aside to make room may land in a term
+     at its own odds. When one course moved aside leaves too little room for a
+     larger one (an 8-credit practicum), two move together. An added term
+     left empty goes away with its notes.
    - **Repeats.** A course a program lists for several terms, or for more
      credits than one term carries ("3 units of CFA DA 400"), takes its next
      copy in a term with room, moving one course out of a full term if it
-     must, and in an added term when the plan has no room left.
+     must, and in an added term when the plan has no room left. A term abroad
+     holds its copy when the program gives music majors their lessons and
+     ensembles (`musicLessons`, the Royal College of Music in London).
+   - **Odds trades.** Two courses below the threshold in different terms
+     trade places when both gain together (by more than 0.15) and every rule
+     still holds; the likeliest partner goes first, then the next. A course
+     inside the target stays inside it, here and when a course settles into a
+     better term: better odds in an added term would cost a later graduation.
+   - **Numbered parts.** Two parts of one course in one level (EN 580 and
+     581, Workshop 1 and 2) run part 1 before part 2, and a pair planned the
+     other way round trades terms. Parts share a title less a closing number;
+     two surveys that only sit side by side in the numbering (AH 111 and AH 112)
+     keep the seasons they run.
    - **Timing repair.** A course outside its Bulletin timing tries a term in
      its window at a fair chance or better, moving up to four courses along a
      chain.
+   - **Timing and odds trades.** A course off its timing rule (Senior Design I
+     a year early), or in a term that rarely runs it, trades places with a
+     free elective or one or two courses of the same credits in a term where
+     it fits, when they fit the term they take just as well. A prerequisite in
+     the way moves a term earlier first (EC 224 before EC 405, two steps down
+     the chain at most). With no direct trade, a course in the new term moves
+     on to a free elective's seat in a third term and that free elective
+     comes back (LC 480 a year earlier, so XL 479 joins the senior fall).
+     A course with a corequisite trades too when the corequisite still comes
+     with it or before it, and a course rescued from a term that rarely runs it
+     may come before a lower course of its department: CH 550 leaves a fall at
+     2% for a spring at 87%, and CH 225 takes its fall.
+   - **Language back to back.** A language course a term past the one before
+     it trades places with a course in the term right after that one, when
+     that course runs about as well a term later (within 10 points, at a fair
+     chance) and its prerequisites, corequisites and timing hold: LS 212 joins
+     LS 211's next fall, and BI 203 moves to the spring. Failing that, the
+     course before it moves up to the term right before it, trading with a
+     course that can come sooner (LS 111 to fall 2029, CS 103 back a year).
+     CGS core courses keep their terms.
+   - **Timing into the plan's own terms.** A course still off its timing (a
+     senior thesis in year 3 after a gap semester) moves to a term the plan
+     already has where its timing holds, the added final term included,
+     taking room there or a free elective's seat.
+   - **Major cap relief.** A term over the major cap (`MAJOR_CAP_RELAXED`)
+     passes one of its major courses to a free elective's seat, or trades it
+     with a non-major course, where its rules hold and the cap holds there.
    - **Unused picks.** A pick the audit of the placed plan counts nowhere,
      that no placed course needs, is dropped before fill.
 3. **Fill.** An abroad term left short of its load takes "Study abroad
@@ -350,7 +493,8 @@ the rest of the plan works around the term:
 1. **Required courses.** A required list that says "one", or a language list,
    takes one course: the one that fills a requirement, else the next in a
    sequence the student started, else the first level. Any other required
-   list is taken whole.
+   list is taken whole, and a required course outside the language group
+   stays in its own list (LS 241 in Madrid's "Other Required Courses").
 2. **Open requirements.** One course at a time, scored by the requirements it
    fills (major 10, college 9, minor 8, special 7, Hub 4) less 6 for each
    prerequisite it still needs (at most 2); the audit runs again after each pick.
@@ -364,7 +508,21 @@ Their prerequisites and corequisites go in earlier terms; when the plan cannot
 place one in time, the planner plans again without that pick (up to 3 times).
 The credit load comes from the pages: a stated load that fits the season
 (12–20 for a semester, 4–12 for a summer), else a course count the pages give
-times the usual units, else 16 or 8.
+times the usual units, else 16 or 8. A program whose required lists add up to
+more than 16 credits (one course per language list, each course of the
+others, plus one when it asks for another elective) holds that load: 20 for
+Madrid Engineering. A language major's own courses up to the abroad level
+count as its own, so their chain costs nothing extra. A course whose
+prerequisite asks for enrollment in a BU Study Abroad program (LC 312, PO 401)
+is abroad only.
+
+A list the program runs in one season ("Spring Only Courses") stays out of a
+term in the other season, and its courses wait for a term at BU. An elective
+pick passes by a course whose program-named courses after it need more
+regular terms than remain before the target (`delays`). Host-university
+courses the pages list as "equivalent to Boston University CAS PY 451" plan as
+that BU course, and a language "equivalent to CAS LF 111 through the
+300-level" becomes a placement list of the four language levels.
 
 ## timing.ts — pacing and term mix
 
@@ -484,6 +642,13 @@ degree; `accelerated` goes straight into `Student.accelerated`.
   from transfer standing unless the request says otherwise, and `setsForEntry`
   also drops parts written for the other kind of entry, such as a first-year
   seminar ("incoming first-year students").
+- **Terms in residence.** A requirement taken every term in residence ("a
+  music organization for units every term in residence, up to a maximum of
+  eight terms") carries `each_term`, the units or courses one term holds.
+  `setsForTermsAway` takes one term's share off for each fall or spring the
+  student spends abroad, except with a program that gives music majors their
+  lessons and ensembles, so a Bachelor of Music student in Padua plans seven
+  ensembles instead of eight.
 - **Bulletin year.** Each file comes from the requested year when BUPath has
   it, otherwise from the nearest year (the newer one on a tie), with a
   `CATALOG_YEAR_FALLBACK` warning naming both years.
@@ -521,6 +686,7 @@ degree; `accelerated` goes straight into `Student.accelerated`.
 | `ACCELERATED_MAJOR_MISSING` | error | the 4+1's undergraduate major isn't chosen |
 | `HONORS_MAJOR_MISSING` | error | a departmental honors program is chosen without its own major |
 | `CGS_CONTINUING_SCHOOL_MISSING` | error | `cgs` is on and the college is CGS itself |
+| `CGS_NO_PATHWAY` | warning | `cgs` is on and no CGS Academic Pathway leads into the primary major |
 
 ## validate-input.ts — input checks
 

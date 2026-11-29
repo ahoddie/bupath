@@ -59,7 +59,7 @@ describe("study abroad terms", () => {
   it("takes one course from a required language list, at the first level", () => {
     expect(codes).toContain("CAS LI 111");
     expect(codes).not.toContain("CAS LI 112");
-    expect(term.items.find((i) => i.code === "CAS LI 111")!.reason).toBe("Rome Study Abroad asks for one course from its required language course list.");
+    expect(term.items.find((i) => i.code === "CAS LI 111")!.reason).toBe("Rome Study Abroad asks for one Italian course at your level.");
   });
 
   it("chooses courses that fill open requirements, and the plan at BU works around them", () => {
@@ -90,6 +90,41 @@ describe("study abroad terms", () => {
     const rr = plan(student([{ strm: "2271", programId: "rome" }], [done("CAS LI 111", "2251")]));
     const t = rr.plan.terms.find((x) => x.strm === "2271")!;
     expect(t.items.map((i) => i.code)).toContain("CAS LI 112");
+  });
+
+  it("takes the language at the level a major's sequence reaches, with the courses before it in the terms right before", () => {
+    const itCat = new Map(cat);
+    itCat.set("CAS LI 211", course("CAS LI 211", { prerequisites: c("CAS LI 112") }));
+    itCat.set("CAS LI 212", course("CAS LI 212", { prerequisites: c("CAS LI 211") }));
+    // the program lists its first level as required and the rest as language courses, as BU's Padua page does
+    const padua: AbroadProgram = {
+      ...rome,
+      id: "padua",
+      name: "Padua Study Abroad",
+      offeredCourses: ["CAS LI 111", "CAS LI 112", "CAS LI 211", "CAS LI 212", "CAS AR 100", "CAS PH 100", "CAS EC 101"],
+      courses: [
+        entry("CAS LI 111", { required: true, group: "Required Course" }),
+        ...["CAS LI 112", "CAS LI 211", "CAS LI 212"].map((x) => entry(x, { group: "Language Courses" })),
+        ...["CAS AR 100", "CAS PH 100", "CAS EC 101"].map((x) => entry(x)),
+      ],
+    };
+    const italian = {
+      id: "cas-ba-it@test",
+      layer: "major" as const,
+      name: "BA in Italian (test)",
+      policies: [],
+      tree: { type: "all_of" as const, label: "Requirements", children: [c("CAS LI 212"), { type: "pattern" as const, filter: { school: "CAS", dept: "LI" }, count: 2, label: "Two CAS LI courses" }] },
+    };
+    const st = { ...student([{ strm: "2281", programId: "padua" }]), programs: [italian, miniHub()] } as Student;
+    const rr = planDegree({ catalog: itCat, student: st, startStrm: "2268", offering, abroadPrograms: new Map([["padua", padua]]) });
+    const at = (code: string) => rr.plan.terms.find((t) => t.items.some((i) => i.code === code))?.strm;
+    // three terms at BU before a spring abroad: LI 111, 112 and 211 there, then LI 212 in Padua
+    expect(at("CAS LI 212")).toBe("2281");
+    expect(at("CAS LI 211")).toBe("2278");
+    expect(at("CAS LI 112")).toBe("2271");
+    expect(at("CAS LI 111")).toBe("2268");
+    expect(rr.plan.graduationStrm).toBe("2281");
+    expect(rr.plan.terms.find((t) => t.strm === "2281")!.items.find((i) => i.code === "CAS LI 212")!.reason).toBe("Padua Study Abroad asks for one Italian course at your level.");
   });
 
   it("holds placeholders named for the areas of study when a program lists no BU courses", () => {

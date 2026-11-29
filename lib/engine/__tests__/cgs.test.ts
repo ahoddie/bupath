@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProgramFile } from "../adapters";
 import { creditCheck } from "../capacity";
-import { cgsCalendar, degreeTarget } from "../cgs";
+import { cgsCalendar, cgsPathwayTo, degreeTarget, withCgsWriting, withPathwayScience } from "../cgs";
 import { DEFAULT_DATA_DIR, loadRequirementLibrary } from "../node/load-bupath-data";
 import { planDegree, type OfferingLookup } from "../planner";
 import { buildRequirements, type LayerSetFile, type ProgramSelection, type RequirementLibrary } from "../requirements";
 import { parseStrm } from "../terms";
+import { coursesNamed } from "../rules";
 import type { Plan, RuleNode, Student } from "../types";
 import { validateInput } from "../validate-input";
 import { validatePlan } from "../validate";
@@ -186,6 +187,31 @@ describe("CGS requirement sets", () => {
   it("asks for the continuing school when the college is CGS itself", () => {
     const b = buildRequirements({ ...econ, college: "cgs" }, lib);
     expect(b.issues.map((i) => [i.code, i.severity])).toContainEqual(["CGS_CONTINUING_SCHOOL_MISSING", "error"]);
+  });
+
+  it("takes the science courses a pathway names in place of NS 201 and NS 202", () => {
+    const ns = { type: "all_of", label: "Natural Sciences (required)", children: [c("CGS NS 201"), c("CGS NS 202")] } as RuleNode;
+    const tree = { type: "all_of", children: [ns] } as RuleNode;
+    const named = (id: string) => [...coursesNamed(withPathwayScience(tree, id))].sort();
+    expect(named("eng-bs-mechanical-engineering")).toEqual(["CAS PY 211", "CAS PY 212"]);
+    expect(named("cas-ba-biology")).toEqual(["CAS BI 108", "CGS NS 201"]);
+    expect(named("sar-bs-nutrition")).toEqual(["CAS BI 107", "CAS BI 108"]);
+    expect(named("cas-ba-chemistry")).toEqual(["CAS CH 109", "CAS CH 110"]);
+    expect(named("cas-ba-economics")).toEqual(["CGS NS 201", "CGS NS 202"]);
+  });
+
+  it("lets CGS rhetoric meet a degree school's writing courses", () => {
+    const tree = { type: "all_of", children: [c("CAS WR 120"), { type: "one_of", children: [c("CAS WR 151"), c("CAS WR 152"), c("CAS WR 153")] }] } as RuleNode;
+    expect([...coursesNamed(withCgsWriting(tree))].sort()).toEqual(["CAS WR 120", "CAS WR 151", "CAS WR 152", "CAS WR 153", "CGS RH 103", "CGS RH 104", "CGS RH 104E"]);
+  });
+
+  it("notes a major that no CGS Academic Pathway leads into", () => {
+    const codes = (sel: ProgramSelection) => buildRequirements(sel, lib).issues.map((i) => i.code);
+    expect(codes(econ)).not.toContain("CGS_NO_PATHWAY");
+    expect(codes(questrom)).not.toContain("CGS_NO_PATHWAY");
+    expect(codes({ ...econ, college: "cfa", majors: [{ programId: "cfa-bfa-theatre-arts-performance" }] })).toContain("CGS_NO_PATHWAY");
+    expect(cgsPathwayTo("wheelock", "wheelock-bs-education-and-human-development")).toBe(true);
+    expect(cgsPathwayTo("wheelock", "wheelock-bs-social-studies-education")).toBe(false);
   });
 });
 

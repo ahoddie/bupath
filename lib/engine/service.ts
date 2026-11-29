@@ -11,7 +11,7 @@ import { creditCheck, type CapacityResult } from "./capacity";
 import { courseInfos, type CourseInfo } from "./course-info";
 import type { EngineData } from "./node/engine-data";
 import { planDegree, type PlannerOptions } from "./planner";
-import { buildRequirements, honorsFor, setsForEntry, type BuiltRequirements, type ProgramSelection } from "./requirements";
+import { buildRequirements, honorsFor, setsForEntry, setsForTermsAway, termUnits, type BuiltRequirements, type ProgramSelection } from "./requirements";
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
@@ -19,7 +19,7 @@ import { creditsOf, evalPrereq, nodeName, sameCourse } from "./rules";
 import { AP_COURSES } from "./advanced-credit";
 import { abroadEntries } from "./abroad";
 import { codesMatching } from "./catalog-index";
-import type { CourseRecord, OfferingPrediction, PatternFilter, Plan, Preferences, RuleNode, Strm, Student } from "./types";
+import type { Catalog, CourseRecord, OfferingPrediction, PatternFilter, Plan, Preferences, RuleNode, Strm, Student } from "./types";
 import { validatePlan, type Issue } from "./validate";
 import { validateInput, type InputIssue } from "./validate-input";
 
@@ -78,16 +78,27 @@ function check(req: StudentRequest | undefined): StudentInput {
 const isTransfer = (s: StudentInput): boolean =>
   s.transferStudent ?? s.selection.transfer ?? (!s.selection.cgs && transferYears({ entryStrm: s.entryStrm, history: s.history }) > 0);
 
-function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements } {
+function studentOf(data: EngineData, s: StudentInput): { student: Student; built: BuiltRequirements; data: EngineData } {
   // a student with transfer standing (32 or more transfer credits from before BU) entered as a transfer
   const transfer = isTransfer(s);
   const built = requirementsFor(data, { ...s.selection, transfer: s.selection.transfer ?? (transfer || s.selection.college.toUpperCase() === "MET") });
   const prefs: Preferences = { ...s.prefs, abroadTerms: s.prefs.abroadTerms ?? [], mustTake: s.prefs.mustTake ?? [], locked: s.prefs.locked ?? [] };
   // CGS begins in January: a student who enters in the fall starts classes with the January term
   const entryStrm = built.cgs ? cgsCalendar(s.entryStrm).spring1 : s.entryStrm;
-  const programs = setsForEntry(built.sets, entryStrm, { transfer, college: s.selection.college });
-  return { student: { entryStrm, history: s.history, prefs, programs, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built };
+  // a fall or spring abroad is a term away from BU, except where the program gives music majors their lessons and ensembles
+  const away = prefs.abroadTerms.filter((a) => /[18]$/.test(a.strm) && !data.abroadPrograms?.get(a.programId)?.musicLessons).length;
+  const programs = setsForTermsAway(setsForEntry(built.sets, entryStrm, { transfer, college: s.selection.college }), away);
+  // applied lessons carry the units the student's own program gives one term
+  const units = termUnits(programs, data.catalog);
+  const scoped = units.size ? { ...data, catalog: withUnits(data.catalog, units) } : data;
+  return { student: { entryStrm, history: s.history, prefs, programs, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built, data: scoped };
 }
+
+const withUnits = (catalog: Catalog, units: ReadonlyMap<string, number>): Catalog => {
+  const out = new Map(catalog);
+  for (const [code, credits] of units) out.set(code, { ...catalog.get(code)!, credits });
+  return out;
+};
 
 const nowOf = (req: { now?: Strm }) => req.now ?? termAt(new Date());
 
@@ -212,7 +223,8 @@ export async function importTranscript(data: EngineData, req: TranscriptRequest 
 
 export function checkInput(data: EngineData, req: StudentRequest & { plan?: Plan }): { issues: InputIssue[] } {
   const s = check(req);
-  const { student } = studentOf(data, s);
+  const { student, data: scoped } = studentOf(data, s);
+  data = scoped;
   return {
     issues: validateInput({
       catalog: data.catalog,
@@ -229,7 +241,8 @@ export function checkInput(data: EngineData, req: StudentRequest & { plan?: Plan
 
 export function runAudit(data: EngineData, req: StudentRequest & { plan?: Plan }): { requirements: ReturnType<typeof requirementsSummary>; audit: AuditResult } {
   const s = check(req);
-  const { student, built } = studentOf(data, s);
+  const { student, built, data: scoped } = studentOf(data, s);
+  data = scoped;
   const pool = buildPool(student.history, req.plan ?? null, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm });
   const a = audit({ catalog: data.catalog, sets: student.programs, pool, accelerated: built.accelerated, options: { totalCredits: built.totalCredits } });
   return { requirements: requirementsSummary(built), audit: a };
@@ -237,7 +250,8 @@ export function runAudit(data: EngineData, req: StudentRequest & { plan?: Plan }
 
 export function runCreditCheck(data: EngineData, req: StudentRequest): CapacityResult {
   const s = check(req);
-  const { student } = studentOf(data, s);
+  const { student, data: scoped } = studentOf(data, s);
+  data = scoped;
   return creditCheck({ catalog: data.catalog, student, startStrm: firstOpenTerm(req, student), abroadPrograms: data.abroadPrograms });
 }
 
@@ -246,7 +260,8 @@ export function runPlan(
   req: StudentRequest & { startStrm?: Strm; options?: Omit<PlannerOptions, "timing"> },
 ): { requirements: ReturnType<typeof requirementsSummary>; plan: Plan; audit: AuditResult; issues: Issue[]; courses: CourseInfo[]; late?: LatePlan } {
   const s = check(req);
-  const { student, built } = studentOf(data, s);
+  const { student, built, data: scoped } = studentOf(data, s);
+  data = scoped;
   const timing = timingOf(data, student);
   const r = planDegree({ catalog: data.catalog, student, startStrm: req.startStrm ?? firstOpenTerm(req, student), offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { ...req.options, timing } });
   const issues = validatePlan({ catalog: data.catalog, student, plan: r.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, auditResult: r.audit, timing });
@@ -285,7 +300,8 @@ const AP_EXAM_COURSES = new Set(AP_COURSES);
 /** For a plan past its target: the setting changes that finish sooner, each planned through. */
 export function lateOptions(data: EngineData, req: StudentRequest): { late: LatePlan | null; options: LateOption[] } {
   const s = check(req);
-  const { student } = studentOf(data, s);
+  const { student, data: scoped } = studentOf(data, s);
+  data = scoped;
   const timing = timingOf(data, student);
   const planFor = (st: Student) =>
     planDegree({ catalog: data.catalog, student: st, startStrm: firstOpenTerm(req, st), offering: data.offering, abroadPrograms: data.abroadPrograms, typicalSections: typicalSections(data), options: { timing } });
@@ -358,7 +374,8 @@ export function lateOptions(data: EngineData, req: StudentRequest): { late: Late
 export function checkPlan(data: EngineData, req: StudentRequest & { plan: Plan }): { issues: Issue[] } {
   const s = check(req);
   if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
-  const { student } = studentOf(data, s);
+  const { student, data: scoped } = studentOf(data, s);
+  data = scoped;
   return { issues: validatePlan({ catalog: data.catalog, student, plan: req.plan, offering: data.offering, abroadPrograms: data.abroadPrograms, timing: timingOf(data, student) }) };
 }
 
@@ -380,7 +397,8 @@ export function hubAlternatives(data: EngineData, req: StudentRequest & { plan: 
   const s = check(req);
   if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
   if (typeof req.code !== "string" || typeof req.strm !== "string") throw new RequestError("code and strm are required");
-  const { student, built } = studentOf(data, s);
+  const { student, built, data: scoped } = studentOf(data, s);
+  data = scoped;
   const pool = buildPool(student.history, req.plan, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm });
   const a = audit({ catalog: data.catalog, sets: student.programs, pool, accelerated: built.accelerated, options: { totalCredits: built.totalCredits } });
   const layerOf = new Map(student.programs.map((x) => [x.id, x.layer]));
@@ -453,7 +471,8 @@ export function electiveAlternatives(
   const s = check(req);
   if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
   if (typeof req.code !== "string" || typeof req.strm !== "string") throw new RequestError("code and strm are required");
-  const { student, built } = studentOf(data, s);
+  const { student, built, data: scoped } = studentOf(data, s);
+  data = scoped;
   const none = { requirement: "", program: "", alternatives: [] };
   const auditOf = (plan: Plan) =>
     audit({ catalog: data.catalog, sets: student.programs, pool: buildPool(student.history, plan, data.catalog, { useAP: student.prefs.useAP, gradStartStrm: built.accelerated?.gradStartStrm }), accelerated: built.accelerated, options: { totalCredits: built.totalCredits } });
@@ -554,7 +573,8 @@ export function abroadAlternatives(
   const s = check(req);
   if (!req.plan || !Array.isArray(req.plan.terms)) throw new RequestError("plan is required");
   if (typeof req.strm !== "string") throw new RequestError("strm is required");
-  const { student, built } = studentOf(data, s);
+  const { student, built, data: scoped } = studentOf(data, s);
+  data = scoped;
   const term = req.plan.terms.find((t) => t.strm === req.strm);
   const pid = term?.abroadProgramId ?? student.prefs.abroadTerms.find((a) => a.strm === req.strm)?.programId;
   const program = pid ? data.abroadPrograms.get(pid) : undefined;
