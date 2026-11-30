@@ -1,0 +1,51 @@
+Boston University
+Unofficial Transcript
+Name: Morgan Placeholder-Testcase
+BU ID: U99990002
+Birth Date: 07/04/2005
+Date Printed: 11/21/2026
+
+Academic Program History
+09/01/2024  College of Arts & Sciences
+Bachelor of Arts
+Status: Cancelled
+Major: Philosophy
+02/03/2025  College of Arts & Sciences
+Bachelor of Arts
+Status: Active in Program
+Major: Computer Science and Economics
+Minor: Data Science
+
+Test Credit
+AP  Computer Science A  CASCS 1TR  Computer Science Elective  4.00
+AP  Microeconomics  CASEC 101  Intro Microeconomic Analysis  4.00
+
+Beginning of Undergraduate Record
+Fall 2024
+Course  Description  Units  Grade  Points
+CASCS 111  Intro to Comp Sci 1  4.00  A-  14.800
+CASPH 110  Great Philosophers  4.00  B  12.000
+QSTSM 131  Business and Society  4.00  P  0.000
+CASWR 120  Writing Seminar  4.00  A  16.000
+Special Topic: Food and Memory
+Term GPA  3.600  Term Totals  16.00  16.00  42.800
+Cum GPA  3.600  Cum Totals  16.00  16.00  42.800
+Dean's List
+
+Spring 2025
+Course  Description  Units  Grade  Points
+CASCS 112  Intro to Comp Sci 2  4.00  B+  13.200
+CASEC 201  Intermediate  4.00  WF
+Microeconomics
+CDSDS 110  Intro to Data Science  4.00  A  16.000
+Term GPA  3.650  Term Totals  12.00  8.00  29.200
+Cum GPA  3.617  Cum Totals  28.00  24.00  72.000
+
+Fall 2026
+Course  Description  Units  Grade  Points
+CASCS 210  Computer Systems  4.00
+CASEC 202  Intermediate  4.00
+Macroeconomics
+CASMA 123  Calculus I  4.00
+
+End of Unofficial Transcript

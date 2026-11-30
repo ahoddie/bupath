@@ -37,3 +37,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# playwright
+/test-results/
+/playwright-report/
+
+# local tool settings
+/.claude/
+/.impeccable/
+/AGENTS.md
+/CLAUDE.md
