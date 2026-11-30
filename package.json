@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "bench": "BENCH=1 vitest run lib/engine/__tests__/benchmark.test.ts",
     "backtest": "vitest run lib/engine/__tests__/backtest.real.test.ts --reporter=verbose",
     "e2e": "playwright test"
   },

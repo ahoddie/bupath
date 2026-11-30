@@ -195,8 +195,6 @@ describe("planner", () => {
 });
 
 describe("planner load balancing", () => {
-  const counts = (r: ReturnType<typeof planDegree>) =>
-    r.plan.terms.filter((t) => !parseStrm(t.strm).season.startsWith("summer")).map((t) => t.items.filter((i) => i.credits > 0).length);
 
   it("keeps a free elective out of a fifth course slot when five are allowed, unless the degree needs it for 128 credits", () => {
     const r = planDegree({ catalog: cat, student: student({ load: "overload" }), startStrm: "2268", offering });

@@ -547,7 +547,7 @@ function AbroadAlternatives({ plan, item, strm, onSwap }: { plan: PlanState; ite
   return (
     <>
       <h5>{r.data?.program ? `More ${r.data.program} courses` : "More courses from this program"}</h5>
-      {r.error ? <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote> : r.loading && !r.data ? <Loading>Finding the program's other courses</Loading> : (
+      {r.error ? <ErrorNote onRetry={r.retry}>{r.error}</ErrorNote> : r.loading && !r.data ? <Loading>Finding the program&apos;s other courses</Loading> : (
         <ul className="alts hub-alts">
           {list.map((a) => (
             <li key={a.code}>

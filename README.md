@@ -24,8 +24,6 @@ BUPath needs no login. Everything a student enters stays in their own browser, u
 - **Courses:** search the whole catalog or your own courses, filtered by college, department, Hub area, level, usual term and prerequisites.
 - **Export:** a Google Sheets or Excel workbook with the plan by term and a Requirements sheet, the same sheets as a PDF ready to print or share, or the schedule as CSV.
 
-Design rules live in `AGENTS.md`.
-
 ## Backend
 
 Plain TypeScript with no AI: the same input always gives the same output. The app reaches it through API routes.
@@ -89,6 +87,12 @@ Full details: [lib/engine/README.md](lib/engine/README.md) · [lib/engine/transc
 npm test
 ```
 
+The speed check, a CAS double major with a minor timed against its targets (a full plan under half a second), runs on its own:
+
+```bash
+npm run bench
+```
+
 `lib/engine/__tests__/older-bulletins.real.test.ts` checks that each older Bulletin year resolves its own programs and layers, and plans 40 majors across schools from every year.
 
 The browser tests in `e2e/` walk through the main flows in Playwright: a new student's plan, five courses a semester, a major with a minor, moving a course, a returning visit, Start over, Progress, Courses, all three exports, every study abroad program, honors in the major and a plan under an older Bulletin.
@@ -106,10 +110,10 @@ On Vercel, BUPath reads its catalog from Supabase. The catalog is already loaded
 **Before deploying, add these two values** to the Vercel project under Settings → Environment Variables:
 
 ```
-BUPATH_SUPABASE_URL=https://oxvtfzphfkmdnkijyisl.supabase.co
+BUPATH_SUPABASE_URL=<the project URL>
 BUPATH_SUPABASE_KEY=<the publishable key>
 ```
 
-The publishable key (it starts with `sb_publishable_`) is under Project Settings → API Keys in Supabase. Running locally, the same two lines go in `.env.local`, which git leaves out of every commit, so each place that runs BUPath gets the values set on its own.
+The project URL and the publishable key (it starts with `sb_publishable_`) are under Project Settings → API Keys in Supabase. Running locally, the same two lines go in `.env.local`, which git leaves out of every commit, so each place that runs BUPath gets the values set on its own.
 
 `npm run build` is the build command, and the app needs no other settings. The build reads the program list and the study abroad list once and saves them with the app, so both open at once; Next.js refreshes it daily. The rest of the catalog starts loading when the setup page opens, reading the section totals from `course_offering_totals`, so it is ready by the time the plan is built.

@@ -3075,24 +3075,24 @@ function planOnce(
       for (let i = 0; i < others.length; i++) for (let j = i + 1; j < others.length; j++) if (others[i].credits + others[j].credits === it.credits) groups.push([others[i], others[j]]);
       for (const g of groups) {
         removeFrom(x);
-        for (const y of g) y.code ? removeFrom(y.code) : to.items.splice(to.items.indexOf(y), 1);
+        for (const y of g) if (y.code) removeFrom(y.code); else to.items.splice(to.items.indexOf(y), 1);
         const ok = fitsIn(x, to, want, rescued(x, from, to)) && g.every((y) => !y.code || fitsIn(y.code, from, y.probability ?? 1));
         if (ok) {
           putIn(to, x, "", offering(x, to.strm).probability);
-          for (const y of g) y.code ? putIn(from, y.code, "", offering(y.code, from.strm).probability) : from.items.push(y);
+          for (const y of g) if (y.code) putIn(from, y.code, "", offering(y.code, from.strm).probability); else from.items.push(y);
           if (after(x) && g.every((y) => !y.code || (after(y.code) && prereqOk(y.code, from.strm))) && coreqsHold([x, ...g.flatMap((y) => (y.code ? [y.code] : []))])) {
             Object.assign(to.items.find((i) => i.code === x)!, { for: it.for, reason: describe(x, to, offering(x, to.strm)) });
             for (const y of g) if (y.code) Object.assign(from.items.find((i) => i.code === y.code)!, { for: y.for, reason: describe(y.code, from, offering(y.code, from.strm)) });
             return () => {
               removeFrom(x);
-              for (const y of g) y.code ? removeFrom(y.code) : from.items.splice(from.items.indexOf(y), 1);
+              for (const y of g) if (y.code) removeFrom(y.code); else from.items.splice(from.items.indexOf(y), 1);
               from.items.push(it);
               placedAt.set(x, from.strm);
               for (const y of g) { to.items.push(y); if (y.code) placedAt.set(y.code, to.strm); }
             };
           }
           removeFrom(x);
-          for (const y of g) y.code ? removeFrom(y.code) : from.items.splice(from.items.indexOf(y), 1);
+          for (const y of g) if (y.code) removeFrom(y.code); else from.items.splice(from.items.indexOf(y), 1);
         }
         from.items.push(it);
         placedAt.set(x, from.strm);

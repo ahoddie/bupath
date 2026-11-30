@@ -96,7 +96,7 @@ export function useCourseSearch(q: string, opts: SearchFilters & { limit?: numbe
       );
     }, 180);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [q, hub, dept, school, level, season, open, onlyKey, needKey, limit, offset, active, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, hub, dept, school, level, season, open, onlyKey, needKey, limit, offset, active, tick]);
   const empty: SearchState = { courses: [], total: 0, loading: false, error: null, catalogSource: s.catalogSource, departments: [] };
   return { ...(active ? s : empty), retry: () => setTick((x) => x + 1) };
 }

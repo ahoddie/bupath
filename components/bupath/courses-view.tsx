@@ -46,6 +46,8 @@ export function CoursesView() {
   const [sel, setSel] = useState<CourseInfo | null>(null);
   /* a link from a requirement still to fit in: what it's for and, when it names courses, those courses */
   const [need, setNeed] = useState<{ label: string; match: SearchFilters["need"] | null } | null>(null);
+  /* the link's filters live in the URL, which only the browser can read, so they apply once after the first render */
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (!p.size) return;
@@ -66,6 +68,7 @@ export function CoursesView() {
     setMode("all");
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
   const hubF = hubCode(hub);
   const school = keyOf(COLLEGES, college);
   const deptF = school && dept !== ALL_DEPT ? dept : undefined;

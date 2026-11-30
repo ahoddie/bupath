@@ -3,7 +3,7 @@
 import { transferYears } from "../engine/standing";
 import { academicYear, isSummer, nextTerm, parseStrm, strmOf, targetGraduationStrm, termAt, termLabel } from "../engine/terms";
 import type { CourseSource, CourseStatus, Load, PlanFlag, PlanItem, PlanTerm, Strm, TermKind } from "../engine/types";
-import { HUB_GROUPS, shortProgramName } from "./labels";
+import { shortProgramName } from "./labels";
 import type { AuditResult, Issue, Plan, ProgramSummary, RequirementsSummary, StudentInput, TranscriptResponse } from "./api";
 
 export { termLabel, termAt, isSummer, nextTerm, parseStrm };
