@@ -40,6 +40,9 @@ export type Setup = {
   college: string;
   /** Starts at the College of General Studies. Optional in stored setups from before it existed. */
   cgs?: boolean;
+  /** Entered BU as a transfer student, which picks the Hub's transfer path. Unset until the student answers: then
+   * 32 or more transfer credits from before BU stand for a transfer. */
+  transfer?: boolean;
   majors: string[];
   /** Later majors from a school other than the first major's: each is a second degree (Dual Degree Program). Optional in stored setups from before it existed. */
   dualDegree?: string[];
@@ -96,6 +99,8 @@ export function finishLabel(strm: Strm): string {
 type FinishInput = Pick<Setup, "entryStrm" | "years"> & Partial<Pick<Setup, "history" | "cgs">>;
 /** Years of the degree done before BU, from transfer credit (a junior transfer has 2). */
 export const yearsBefore = (s: FinishInput) => transferYears({ entryStrm: s.entryStrm, cgs: s.cgs, history: s.history });
+/** Entered BU as a transfer: the student's answer, or transfer standing until they give one. CGS students start as first-years. */
+export const entersAsTransfer = (s: FinishInput & Pick<Setup, "transfer">) => !s.cgs && (s.transfer ?? yearsBefore(s) > 0);
 /** Years at BU: the target counts the whole degree. */
 export const yearsAtBU = (s: FinishInput) => Math.max(1, s.years - yearsBefore(s));
 export const finishStrm = (s: FinishInput) => targetGraduationStrm(s.entryStrm, yearsAtBU(s));
@@ -163,6 +168,7 @@ export function toStudent(s: Setup): StudentInput {
       abroadTerms: s.abroad.on ? abroadTermsOf(s).filter((t) => t.programId) : [],
     },
     leaves: s.gap?.on ? [...s.gap.terms].sort() : [],
+    transferStudent: entersAsTransfer(s),
     selection: {
       catalogYear: s.catalogYear, college: s.college, ...(s.cgs ? { cgs: true } : {}),
       majors: s.majors.map((programId, i) => (i ? { programId, mode: s.dualDegree?.includes(programId) ? ("dual_degree" as const) : ("double_major" as const) } : { programId })),

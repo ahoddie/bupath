@@ -7,7 +7,7 @@ import { api, errorText, type CapacityResult, type InputIssue, type LateOption, 
 import { rememberCourses } from "../../lib/bupath/courses";
 import { KIND_LABEL, schoolName, schoolShort, shortProgramName } from "../../lib/bupath/labels";
 import {
-  blankSetup, catalogYearFor, entryFromHistory, entryOptions, finishLabel, finishStrm, yearsAtBU, yearsBefore, creditCounts, abroadTermsOf, AP_COURSES, BEFORE_SOURCES, IB_COURSES, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
+  blankSetup, catalogYearFor, entersAsTransfer, entryFromHistory, entryOptions, finishLabel, finishStrm, yearsAtBU, yearsBefore, creditCounts, abroadTermsOf, AP_COURSES, BEFORE_SOURCES, IB_COURSES, fromEngine, historyFromTranscript, historyStatus, historyStatusText,
   honorsOffered, newId, nextTerm, parseStrm, termAt, termLabel, toStudent, yearOfStudy, type HistoryEntry, type Setup, type Years,
 } from "../../lib/bupath/model";
 import { commitPlan, setSetup, useApp, useHydrated } from "../../lib/bupath/store";
@@ -411,6 +411,14 @@ function Programs({ setup, update, now, openOptional, onBack, onNext }: { setup:
         <Listbox label="Graduation" value={finishes.find((f) => f.y === setup.years)!.label} options={finishes.map((f) => f.label)} onChange={(v) => update({ years: finishes.find((f) => f.label === v)!.y })} />
         <Listbox label="Bulletin year" value={setup.catalogYear} options={years.length ? years : [setup.catalogYear]} onChange={(v) => update({ catalogYear: v })} />
       </div>
+      {!setup.cgs && (
+        <div className="field entry-as"><span className="fl" id="entry-as">Starting at BU as</span>
+          <div className="seg" role="group" aria-labelledby="entry-as">
+            <button type="button" aria-pressed={!entersAsTransfer(setup)} onClick={() => update({ transfer: false })}>First-year student</button>
+            <button type="button" aria-pressed={entersAsTransfer(setup)} onClick={() => update({ transfer: true })}>Transfer student</button>
+          </div>
+        </div>
+      )}
       <div className="stack form-more">
         <div>
           <Combobox label="Majors" values={setup.majors} options={majors} onChange={setMajors} placeholder="Search majors"
@@ -598,6 +606,7 @@ function Review({ setup, hadPlan, onEdit, onBack, onBuilt }: { setup: Setup; had
     ["Bulletin year", setup.catalogYear, 1],
     ["School or college", [setup.cgs ? `${schoolShort("cgs")}, then ${schoolName(setup.college)}` : schoolName(setup.college),
       ...[...new Set((setup.dualDegree ?? []).map((id) => name(id)?.school).filter((x): x is string => !!x))].map((sc) => `dual degree in ${schoolName(sc)}`)].join(", plus a "), 1],
+    ...(setup.cgs ? [] : [["Starting at BU as", entersAsTransfer(setup) ? "A transfer student" : "A first-year student", 1] as [string, React.ReactNode, number]]),
     ["Courses a semester", setup.load === "overload" ? "5 courses" : `${setup.load} courses`, 1],
     ...(setup.abroad.on && abroadTermsOf(setup).length ? [["Study abroad", <span className="row" style={{ gap: 6 }} key="a"><Plane strokeWidth={SW} width={16} height={16} />{abroadTermsOf(setup).map((t) => abroadTermLabel(t.strm)).join(", ")}</span>, 1] as [string, React.ReactNode, number]] : []),
     ...(setup.gap?.on && setup.gap.terms.length ? [[setup.gap.terms.length === 1 ? "Gap semester" : "Gap semesters", [...setup.gap.terms].sort().map(termLabel).join(", "), 1] as [string, React.ReactNode, number]] : []),

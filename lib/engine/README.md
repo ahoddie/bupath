@@ -638,8 +638,9 @@ degree; `accelerated` goes straight into `Student.accelerated`.
   taught in English and stays out. Within one slot the audit prefers the course
   it names (LF 212) over one that only fits the pattern.
 - **Transfer entry.** `selection.transfer` picks the Hub's transfer path (10
-  requirements instead of 26), and MET students take it too. The service sets it
-  from transfer standing unless the request says otherwise, and `setsForEntry`
+  requirements instead of 26), and MET students take it too. The app sends
+  `transferStudent` from the student's setup answer (first-year or transfer);
+  a request that leaves it out reads transfer standing, and `setsForEntry`
   also drops parts written for the other kind of entry, such as a first-year
   seminar ("incoming first-year students").
 - **Terms in residence.** A requirement taken every term in residence ("a

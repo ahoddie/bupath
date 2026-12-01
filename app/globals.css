@@ -416,6 +416,7 @@ table.ss { border-collapse: separate; border-spacing: 0; table-layout: fixed; fo
 .seg.wrap button, .seg.wrap button:first-child { border: 0; box-shadow: 1px 1px 0 var(--ink); height: 40px; justify-content: center; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .form-more { margin-top: 20px; gap: 20px; }
+.entry-as { margin-top: 20px; }
 .form { gap: 20px; }
 .form-f { margin-top: 4px; }
 

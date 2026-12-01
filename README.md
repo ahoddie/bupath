@@ -47,7 +47,7 @@ flowchart LR
 
 ### Engine (`lib/engine/`)
 
-- **Requirement builder:** every requirement for a college and set of programs, with the right Hub track for first-years and transfers.
+- **Requirement builder:** every requirement for a college and set of programs, with the right Hub track for first-years and transfers. Setup asks whether a student starts at BU as a first-year or a transfer, and that answer picks the Hub track: BU's 26 requirements or its 10 for transfers. Until the student answers, 32 or more transfer credits from before BU read as a transfer.
 - **Bulletin years:** the 2022-23 through 2026-27 Bulletins each have their own programs and university, Hub and college layers, so a student plans under the year they entered. A program missing from the year picked comes from the nearest year that has it, with a note saying which.
 - **Audit:** matches courses to requirements so a course that can count twice is used well. Honors in the major shares courses with its major where the department allows it, and keeps its thesis as its own where the department asks for work beyond the major.
 - **Offering prediction:** each course's chance of running in a future term, from its schedule since Fall 2022. A Wheelock course shares its history across its SED and WED codes. A course missing from the current Bulletin is marked down, apart from one a current program names. Prerequisites listed only for graduate students leave undergraduates with none, and a prerequisite under SED's code is the WED course.

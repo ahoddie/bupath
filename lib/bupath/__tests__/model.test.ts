@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankSetup, fromEngine, honorsOffered } from "../model";
+import { blankSetup, entersAsTransfer, fromEngine, honorsOffered, toStudent, type HistoryEntry } from "../model";
 import { termLabel } from "@/lib/engine/terms";
 
 describe("fromEngine", () => {
@@ -39,5 +39,21 @@ describe("a new student's first term", () => {
     expect(first("2027-01-20T12:00:00")).toBe("Fall 2027");
     expect(first("2027-06-15T12:00:00")).toBe("Fall 2027");
     expect(first("2027-09-05T12:00:00")).toBe("Spring 2028");
+  });
+});
+
+describe("starting at BU as a first-year or transfer student", () => {
+  const credit = (n: number): HistoryEntry[] => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, code: `CAS HI 1${i}0`, title: "History", credits: 4, source: "transfer", status: "completed" }));
+  const base = { ...blankSetup(new Date(2026, 10, 30)), entryStrm: "2271" };
+  it("follows the student's answer, whatever their transfer credit", () => {
+    expect(toStudent({ ...base, transfer: true }).transferStudent).toBe(true);
+    expect(toStudent({ ...base, history: credit(10), transfer: false }).transferStudent).toBe(false);
+  });
+  it("reads 32 or more transfer credits as a transfer until the student answers", () => {
+    expect(entersAsTransfer({ ...base, history: credit(8) })).toBe(true);
+    expect(entersAsTransfer({ ...base, history: credit(3) })).toBe(false);
+  });
+  it("starts a College of General Studies student as a first-year", () => {
+    expect(toStudent({ ...base, cgs: true, transfer: true }).transferStudent).toBe(false);
   });
 });
