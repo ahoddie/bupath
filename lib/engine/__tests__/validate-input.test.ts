@@ -140,15 +140,6 @@ describe("validateInput", () => {
     });
   });
 
-  it("notes a completed course whose prerequisite BUPath counts as done", () => {
-    const h = [done("CAS CS 112", "2248"), done("CAS CS 210", "2251")];
-    const p = only("PREREQ_MISSING_FROM_HISTORY", { student: student(h) });
-    expect(p.map((i) => i.courses[0])).toEqual(["CAS CS 112"]);
-    expect(p[0].reason).toMatch(/builds on CAS CS 111, so BUPath counts it as done/);
-    // AP credit with no term counts as before everything
-    expect(only("PREREQ_MISSING_FROM_HISTORY", { student: student([{ code: "CAS CS 111", source: "AP", status: "completed" }, ...h]) })).toEqual([]);
-  });
-
   describe("graduation target", () => {
     it("flags a target already past or not one BUPath plans for", () => {
       expect(only("GRADUATION_TARGET_PAST", { student: student([], { graduationTargetYears: 3 }), now: "2278" })[0].reason).toMatch(/3-year target from Fall 2024 ends in Spring 2027/);

@@ -232,7 +232,7 @@ export function checkInput(data: EngineData, req: StudentRequest & { plan?: Plan
   return {
     issues: validateInput({
       catalog: data.catalog,
-      // the record as the student entered it, so the check can name the courses BUPath counts as done
+      // the record as the student entered it
       student: { ...student, history: s.history },
       now: nowOf(req),
       leaves: s.leaves,

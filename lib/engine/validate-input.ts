@@ -4,7 +4,7 @@
  * code, a severity and a reason, like the schedule checks in validate.ts.
  */
 import { regularTermCredits, termCapacity } from "./capacity";
-import { creditsOf, evalPrereq, renamedCode, sameCourse } from "./rules";
+import { creditsOf, renamedCode, sameCourse } from "./rules";
 import { cgsCalendar, degreeTarget, degreeTerms } from "./cgs";
 import { academicYear, isSummer, parseStrm, termLabel, termRange } from "./terms";
 import { BU_RULES, type AbroadProgram, type Catalog, type CourseRecord, type OfferingHistory, type Plan, type Preferences, type Strm, type Student } from "./types";
@@ -26,7 +26,6 @@ export type InputIssueCode =
   | "COURSE_NOT_IN_CATALOG"
   | "COURSE_NOT_IN_CATALOG_YEAR"
   | "NOT_OFFERED_THAT_TERM"
-  | "PREREQ_MISSING_FROM_HISTORY"
   | "GRADUATION_TARGET_INVALID"
   | "GRADUATION_TARGET_PAST"
   | "GRADUATION_TARGET_UNREACHABLE"
@@ -223,24 +222,7 @@ export function validateInput(input: InputCheckInput): InputIssue[] {
       push({ code: "COURSE_NOT_IN_CATALOG_YEAR", severity: "info", courses: [r.code], strm: r.strm, reason: `${r.code} is not in the ${ay} Bulletin (it is listed in ${c.catalogYears.join(", ")})` });
   }
 
-  // ---------------------------------------------------------------- prerequisites
-  const undated = recs.filter((r) => r.strm === undefined && counts(r)).map((r) => r.code);
-  for (const r of dated.filter((x) => atBU(x) && x.status === "completed")) {
-    const c = catalog.get(r.code);
-    if (!c?.prerequisites) continue;
-    const before = dated.filter((x) => counts(x) && x.strm < r.strm);
-    const done = new Set([...undated, ...before.map((x) => x.code)]);
-    const earned = recs.filter((x) => counts(x) && (x.strm === undefined || x.strm < r.strm)).reduce((s, x) => s + credit(x), 0);
-    const res = evalPrereq(c.prerequisites, { catalog, done, creditsEarned: earned });
-    if (!res.met)
-      push({
-        code: "PREREQ_MISSING_FROM_HISTORY",
-        severity: "info",
-        courses: [r.code],
-        strm: r.strm,
-        reason: `${desc(r)} builds on ${res.missing.join(", ")}, so BUPath counts ${res.missing.length > 1 ? "them" : "it"} as done`,
-      });
-  }
+  // a course whose prerequisites the record lacks brings them in as done (implied.ts), so it needs no note here
 
   // ---------------------------------------------------------------- CGS entry
   if (student.cgs && valid && parseStrm(entry).season !== "spring")
