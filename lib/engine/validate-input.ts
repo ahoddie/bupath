@@ -235,10 +235,10 @@ export function validateInput(input: InputCheckInput): InputIssue[] {
     if (!res.met)
       push({
         code: "PREREQ_MISSING_FROM_HISTORY",
-        severity: "warning",
+        severity: "info",
         courses: [r.code],
         strm: r.strm,
-        reason: `${desc(r)} is completed, but its prerequisite (${res.missing.join(", ")}) is not in the history before it; it may be AP, placement or transfer credit still to enter`,
+        reason: `${desc(r)} builds on ${res.missing.join(", ")}, so BUPath counts ${res.missing.length > 1 ? "them" : "it"} as done`,
       });
   }
 

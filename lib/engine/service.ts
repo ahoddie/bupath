@@ -15,7 +15,8 @@ import { buildRequirements, honorsFor, setsForEntry, setsForTermsAway, termUnits
 import { DEFAULT_TIMING, timingFromBulletin } from "./timing";
 import { nextTerm, strmOf, termAt } from "./terms";
 import { matchCourseLines, readTranscript, type MatchedCourseLine, type TranscriptResult } from "./transcript";
-import { creditsOf, evalPrereq, nodeName, sameCourse } from "./rules";
+import { coursesNamed, creditsOf, evalPrereq, nodeName, sameCourse } from "./rules";
+import { withImplied } from "./implied";
 import { AP_COURSES } from "./advanced-credit";
 import { abroadEntries } from "./abroad";
 import { codesMatching } from "./catalog-index";
@@ -91,7 +92,10 @@ function studentOf(data: EngineData, s: StudentInput): { student: Student; built
   // applied lessons carry the units the student's own program gives one term
   const units = termUnits(programs, data.catalog);
   const scoped = units.size ? { ...data, catalog: withUnits(data.catalog, units) } : data;
-  return { student: { entryStrm, history: s.history, prefs, programs, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built, data: scoped };
+  // a course on the record brings the earlier courses it builds on (Spanish 1 to 3 for Spanish 4), at 0 credits
+  const named = new Set(programs.flatMap((p) => [...coursesNamed(p.tree)]));
+  const history = withImplied(s.history, scoped.catalog, named);
+  return { student: { entryStrm, history, prefs, programs, accelerated: built.accelerated, cgs: built.cgs, leaves: s.leaves ?? [] }, built, data: scoped };
 }
 
 const withUnits = (catalog: Catalog, units: ReadonlyMap<string, number>): Catalog => {
@@ -228,7 +232,8 @@ export function checkInput(data: EngineData, req: StudentRequest & { plan?: Plan
   return {
     issues: validateInput({
       catalog: data.catalog,
-      student,
+      // the record as the student entered it, so the check can name the courses BUPath counts as done
+      student: { ...student, history: s.history },
       now: nowOf(req),
       leaves: s.leaves,
       offeringHistory: data.history ?? undefined,

@@ -713,7 +713,7 @@ errors first, each with `code`, `severity`, `courses`, term and `reason`:
 | `COURSE_NOT_IN_CATALOG` | warning | a BU course the catalog doesn't have |
 | `COURSE_NOT_IN_CATALOG_YEAR` | info | not in that year's Bulletin |
 | `NOT_OFFERED_THAT_TERM` | warning / info | no section in that term's schedule (warning); never runs in that season (info) |
-| `PREREQ_MISSING_FROM_HISTORY` | warning | a completed course whose prerequisite isn't in the history before it |
+| `PREREQ_MISSING_FROM_HISTORY` | info | a completed course whose prerequisite isn't in the history before it; BUPath counts it as done (`implied.ts`) |
 | `GRADUATION_TARGET_INVALID` | error | a target other than 3, 3.5 or 4 years |
 | `GRADUATION_TARGET_PAST` | error | the target term has already gone by |
 | `GRADUATION_TARGET_UNREACHABLE` | warning / error | the credits still needed don't fit at this load (warning) or even at overload with summers (error) |
@@ -725,6 +725,17 @@ errors first, each with `code`, `severity`, `courses`, term and `reason`:
 | `LOAD_CONFLICT` | warning / info | locked or planned courses past the load, summer courses with summers off, overload on with no term past 18 |
 | `LOCKED_IN_PAST` | warning | a locked course in a past term |
 | `CGS_FALL_ENTRY` | warning | a CGS student entering in the fall; the core starts the next spring, and the plan starts there too |
+
+## implied.ts — courses a record implies
+
+A student in fourth-semester Spanish has the Spanish before it, and a student who took Calculus II has Calculus I,
+even when neither shows on the record (placement, high school, or a course BU waived). `withImplied` walks each
+completed or in-progress course's prerequisites and adds the ones the record lacks, and theirs in turn: every part
+of "all of", the first unmet parts of "n of", and for "one of" the option the student's programs name, then one in
+the course's own department, then the first BU lists (MA 225 brings MA 124 and MA 123 for a math major). Each added
+course is undated, carries 0 credits and the source of the course that implies it, so it meets prerequisites and
+requirements while the degree still needs its 128 credits. `service.ts` adds them when it builds the student; the
+input check reads the record as entered and notes each course BUPath counts as done.
 
 ## cgs.ts — College of General Studies
 

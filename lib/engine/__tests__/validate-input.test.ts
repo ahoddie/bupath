@@ -140,11 +140,11 @@ describe("validateInput", () => {
     });
   });
 
-  it("flags a completed course whose prerequisite is not in the history", () => {
+  it("notes a completed course whose prerequisite BUPath counts as done", () => {
     const h = [done("CAS CS 112", "2248"), done("CAS CS 210", "2251")];
     const p = only("PREREQ_MISSING_FROM_HISTORY", { student: student(h) });
     expect(p.map((i) => i.courses[0])).toEqual(["CAS CS 112"]);
-    expect(p[0].reason).toMatch(/its prerequisite \(CAS CS 111\) is not in the history before it/);
+    expect(p[0].reason).toMatch(/builds on CAS CS 111, so BUPath counts it as done/);
     // AP credit with no term counts as before everything
     expect(only("PREREQ_MISSING_FROM_HISTORY", { student: student([{ code: "CAS CS 111", source: "AP", status: "completed" }, ...h]) })).toEqual([]);
   });
